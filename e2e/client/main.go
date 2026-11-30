@@ -8,12 +8,12 @@
 // address is the <host>:<port> the client connected to, or - when it has
 // none. what is one of:
 //
-//   - read: a query every 0.25 s, through the read pool. ok or fail; the
-//     detail is the server's own address and whether it is in recovery, or
+//   - read: a query at -rate a second, 4 by default, through the read pool.
+//     ok or fail; the detail is the server's own address and whether it is
+//     in recovery, or the error.
+//   - write: an insert at -rate a second, through the write pool. ok or
+//     fail; the detail is the insert's n and the server's own address, or
 //     the error.
-//   - write: an insert at -rate a second, 4 by default, through the write
-//     pool. ok or fail; the detail is the insert's n and the server's own
-//     address, or the error.
 //   - connect: a connect to the rw port of one host alone, every 0.25 s for
 //     each host, which shows whether rw takes connections. ok or fail.
 //   - writes: stopped, once the writes stopped.
@@ -26,7 +26,7 @@
 //
 // Usage:
 //
-//	client -name <name> -acme <directory URL> -ca <file> -hosts <host>[,<host>...] [-writes=false] [-rate <writes a second>]
+//	client -name <name> -acme <directory URL> -ca <file> -hosts <host>[,<host>...] [-writes=false] [-rate <reads and writes a second>]
 //
 // The environment variables EAB_KID and EAB_HMAC hold the EAB key of the
 // client's ACME account. The client logs in as orders to the database
@@ -97,8 +97,8 @@ const (
 )
 
 // Enough connections for every read of the last 10 s, 0.25 s apart, while
-// connects or commits wait. At a high write rate the writes that wait for
-// a connection queue, and those that wait over attemptTimeout fail.
+// connects or commits wait. At a high rate the reads and writes that wait
+// for a connection queue, and those that wait over attemptTimeout fail.
 const maxConns = 40
 
 func main() {
@@ -121,7 +121,7 @@ func run() error {
 	caFile := flag.String("ca", "", "the company CA, in PEM")
 	hostList := flag.String("hosts", "", "the database hosts, separated by commas")
 	writes := flag.Bool("writes", true, "write at -rate a second")
-	rate := flag.Int("rate", 4, "the writes a second")
+	rate := flag.Int("rate", 4, "the reads a second, and the writes a second")
 	flag.Parse()
 	if *name == "" || *directory == "" || *caFile == "" || *hostList == "" || flag.NArg() != 0 {
 		flag.Usage()
@@ -129,7 +129,7 @@ func run() error {
 	}
 	if *rate < 1 || *rate > 1000000 {
 		flag.Usage()
-		return errors.New("-rate is 1 to 1000000 writes a second")
+		return errors.New("-rate is 1 to 1000000 a second")
 	}
 	hosts := strings.Split(*hostList, ",")
 
@@ -164,10 +164,11 @@ func run() error {
 	stopWrites := make(chan os.Signal, 1)
 	signal.Notify(stopWrites, syscall.SIGUSR1)
 	var loops sync.WaitGroup
-	loops.Go(func() { repeat(every, nil, func() { read(readPool) }) })
+	interval := time.Second / time.Duration(*rate)
+	loops.Go(func() { repeat(interval, nil, func() { read(readPool) }) })
 	if *writes {
 		loops.Go(func() {
-			repeat(time.Second/time.Duration(*rate), stopWrites, func() { write(writePool) })
+			repeat(interval, stopWrites, func() { write(writePool) })
 			now := time.Now()
 			logLine(now, now, "writes", "-", "stopped", "")
 		})

@@ -3,11 +3,11 @@ Feature: Switchover
 
   @switchover
   Scenario: A switchover to a replica
-    The client tries 1000 writes a second; the timing table gives how many
-    were acknowledged.
+    The client tries 1000 reads and 1000 writes a second; the timing table
+    gives how many were ok.
 
     Given a running cluster
-    And 1000 writes a second
+    And 1000 reads and writes a second
     When replica 1 is promoted
     Then replica 1 is primary < 300 s
 

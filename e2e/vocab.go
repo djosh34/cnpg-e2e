@@ -496,9 +496,11 @@ func (s *scenario) acknowledgedOn(ctx context.Context, cluster string) error {
 	}
 	s.detail = fmt.Sprintf("%d acknowledged writes, all on %s", len(acked), primary)
 	if s.writes {
-		perSecond, failed := log.writeRate()
-		s.detail += fmt.Sprintf("; %.0f a second of %d attempted, %d failed", perSecond, s.writeRate, failed)
+		perSecond, failed := log.rate("write")
+		s.detail += fmt.Sprintf("; writes %.0f a second of %d attempted, %d failed", perSecond, s.rate, failed)
 	}
+	perSecond, failed := log.rate("read")
+	s.detail += fmt.Sprintf("; reads %.0f a second of %d attempted, %d failed", perSecond, s.rate, failed)
 	return nil
 }
 

@@ -4,11 +4,11 @@ Feature: Recovery
   @backup-restore
   Scenario: A backup, then a new cluster restored from it
     Writing stops before the last WAL switch, so the store holds every
-    acknowledged write; the reads go on. The client tries 1000 writes a
-    second.
+    acknowledged write; the reads go on. The client tries 1000 reads and
+    1000 writes a second.
 
     Given a running cluster
-    And 1000 writes a second
+    And 1000 reads and writes a second
     When a backup is taken
     Then the backup is done
     When 30 s pass
