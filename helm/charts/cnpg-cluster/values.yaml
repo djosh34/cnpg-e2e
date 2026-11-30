@@ -56,6 +56,11 @@ objectStore:
   # after 5 s, with one attempt, instead of 60 s and 5 attempts.
   readTimeout: 5  # --read-timeout of every WAL archive and restore call
   maxAttempts: 1  # AWS_MAX_ATTEMPTS in the plugin's sidecar
+  # WAL files each archive and restore call handles. Above 1, the restore
+  # prefetches the next files named as if WAL files were 16 MB, the wrong
+  # names at walSegmentSize 1:
+  # https://github.com/cloudnative-pg/plugin-barman-cloud/issues/1259
+  maxParallel: 1
 
 # When the daily base backup runs, as CNPG's six-field cron schedule. A new
 # cluster also takes one at once.

@@ -495,6 +495,10 @@ func (s *scenario) acknowledgedOn(ctx context.Context, cluster string) error {
 			len(lost), len(acked), primary, strings.Join(lost[:min(5, len(lost))], " "))
 	}
 	s.detail = fmt.Sprintf("%d acknowledged writes, all on %s", len(acked), primary)
+	if s.writes {
+		perSecond, failed := log.writeRate()
+		s.detail += fmt.Sprintf("; %.0f a second of %d attempted, %d failed", perSecond, s.writeRate, failed)
+	}
 	return nil
 }
 

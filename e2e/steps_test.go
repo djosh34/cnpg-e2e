@@ -19,6 +19,7 @@ func TestFeatures(t *testing.T) {
 		"setup": regexp.MustCompile(setupLine), "is": regexp.MustCompile(isLine), "since": regexp.MustCompile(sinceLine),
 		"verb": regexp.MustCompile(verbLine), "pass": regexp.MustCompile(passLine), "alert": regexp.MustCompile(alertLine),
 		"alertmanager": regexp.MustCompile(amLine), "quiet": regexp.MustCompile(quietLine),
+		"rate": regexp.MustCompile(rateLine),
 	}
 	files, err := filepath.Glob("features/*.feature")
 	if err != nil || len(files) == 0 {

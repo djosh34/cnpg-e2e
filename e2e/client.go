@@ -44,7 +44,8 @@ func (s *scenario) startClient(ctx context.Context) error {
 		opts: []testcontainers.ContainerCustomizer{
 			testcontainers.WithEntrypoint("/client"),
 			testcontainers.WithCmd("-name", clientName, "-acme", acmeDirectory, "-ca", "/ca.crt",
-				"-hosts", strings.Join(hosts, ","), "-writes="+strconv.FormatBool(s.writes)),
+				"-hosts", strings.Join(hosts, ","), "-writes="+strconv.FormatBool(s.writes),
+				"-rate", strconv.Itoa(s.writeRate)),
 			testcontainers.WithEnv(map[string]string{"EAB_KID": key.id, "EAB_HMAC": key.key}),
 		},
 	})
@@ -213,6 +214,31 @@ func (l clientLog) acknowledged() []string {
 		}
 	}
 	return ns
+}
+
+// writeRate is how many writes a second were acknowledged, from the first
+// acknowledged write's end to the last's, and how many writes failed.
+func (l clientLog) writeRate() (perSecond float64, failed int) {
+	var first, last int64
+	acked := 0
+	for _, line := range l.lines {
+		if line.what != "write" {
+			continue
+		}
+		if !line.ok() {
+			failed++
+			continue
+		}
+		if acked == 0 || line.end < first {
+			first = line.end
+		}
+		last = max(last, line.end)
+		acked++
+	}
+	if acked > 1 && last > first {
+		perSecond = float64(acked-1) / (float64(last-first) / 1000)
+	}
+	return perSecond, failed
 }
 
 func (line logLine) ok() bool { return line.result == "ok" }

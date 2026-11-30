@@ -22,6 +22,7 @@ spec:
         name: {{ .Values.objectStore.credentialsSecret }}
         key: ACCESS_SECRET_KEY
     wal:
+      maxParallel: {{ .Values.objectStore.maxParallel }}
       archiveAdditionalCommandArgs: ["--read-timeout={{ .Values.objectStore.readTimeout }}"]
       restoreAdditionalCommandArgs: ["--read-timeout={{ .Values.objectStore.readTimeout }}"]
   # The environment of barman-cloud in each instance's sidecar.
