@@ -272,12 +272,12 @@ groups:
       # their commit, of a statement over 5 s old, from the chart's query;
       # it fires once that count stays above 0 for 10 s. Every commit waits
       # while no standby confirms. A series counts only while its samples
-      # arrive: two in the last 15 s. A collector lost with its node sends no stale
-      # marker, and its last sample, which may have caught a commit waiting,
-      # would otherwise count for the evaluator's lookback; when its last two
-      # samples both caught sessions waiting, the alert can fire once. Each
-      # series on its own: an instance that comes back under a new address has
-      # a new series.
+      # arrive: two in the last 15 s. A collector lost with its node sends no
+      # stale marker, and its last sample, which may have caught a commit
+      # waiting, would otherwise count for the evaluator's lookback; when its
+      # last two samples both caught sessions waiting, the alert can fire
+      # once. Each series on its own: an instance that comes back under a new
+      # address has a new series.
       - alert: CNPGWritesBlocked
         expr: |
           max by (namespace, cluster, pod) (
