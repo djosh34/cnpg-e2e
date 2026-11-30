@@ -216,10 +216,10 @@ func (l clientLog) acknowledged() []string {
 	return ns
 }
 
-// rate is how many reads or writes a second, by what, were ok and were
+// perSecond is how many reads or writes a second, by what, were ok and were
 // tried, from the first one's start to the last one's end, and how many
 // failed.
-func (l clientLog) rate(what string) (ok, tried float64, failed int) {
+func (l clientLog) perSecond(what string) (ok, tried float64, failed int) {
 	var first, last int64
 	n, acked := 0, 0
 	for _, line := range l.lines {

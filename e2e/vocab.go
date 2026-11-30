@@ -495,7 +495,7 @@ func (s *scenario) acknowledgedOn(ctx context.Context, cluster string) error {
 		if what == "write" && !s.writes {
 			continue
 		}
-		ok, tried, failed := log.rate(what)
+		ok, tried, failed := log.perSecond(what)
 		load += fmt.Sprintf("; %ss %.0f ok and %.0f tried a second, target %d, %d failed", what, ok, tried, s.rate, failed)
 	}
 	if len(lost) > 0 {

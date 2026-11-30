@@ -96,8 +96,8 @@ const (
 	readRow   = `SELECT host(inet_server_addr()), pg_is_in_recovery()`
 )
 
-// Enough connections for every read of the last 10 s, 0.25 s apart, while
-// connects or commits wait. At a high rate the reads and writes that wait
+// At 4 reads a second, enough connections for every read of the last 10 s
+// while connects or commits wait. At a high rate the reads and writes that wait
 // for a connection queue, and those that wait over attemptTimeout fail.
 const maxConns = 40
 
