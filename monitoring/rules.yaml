@@ -264,15 +264,15 @@ groups:
           description: Its exporter answers without the metrics of its queries, or the compliance query fails, for example without its grants.
 
   # Evaluated every 5 s, with the exporter scraped at least as often, so a
-  # count above 0 for 10 s is seen and a shorter one is not.
+  # count above 0 for 10 s is seen.
   - name: cnpg-sample-writes
     interval: 5s
     rules:
       # Sessions on the primary that wait for a synchronous standby to confirm
-      # their commit, from the chart's query, which counts a session once its
-      # statement is 5 s old: every commit waits while no standby confirms,
-      # and under load a short wait is always seen. A series counts only while its samples arrive: two
-      # in the last 15 s. A collector lost with its node sends no stale
+      # their commit, of a statement over 5 s old, from the chart's query;
+      # it fires once that count stays above 0 for 10 s. Every commit waits
+      # while no standby confirms. A series counts only while its samples
+      # arrive: two in the last 15 s. A collector lost with its node sends no stale
       # marker, and its last sample, which may have caught a commit waiting,
       # would otherwise count for the evaluator's lookback; when its last two
       # samples both caught sessions waiting, the alert can fire once. Each

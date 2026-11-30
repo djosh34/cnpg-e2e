@@ -216,29 +216,32 @@ func (l clientLog) acknowledged() []string {
 	return ns
 }
 
-// rate is how many reads or writes a second, by what, were ok, from the
-// first ok one's end to the last's, and how many failed.
-func (l clientLog) rate(what string) (perSecond float64, failed int) {
+// rate is how many reads or writes a second, by what, were ok and were
+// tried, from the first one's start to the last one's end, and how many
+// failed.
+func (l clientLog) rate(what string) (ok, tried float64, failed int) {
 	var first, last int64
-	acked := 0
+	n, acked := 0, 0
 	for _, line := range l.lines {
 		if line.what != what {
 			continue
 		}
-		if !line.ok() {
-			failed++
-			continue
-		}
-		if acked == 0 || line.end < first {
-			first = line.end
+		if n == 0 || line.start < first {
+			first = line.start
 		}
 		last = max(last, line.end)
-		acked++
+		n++
+		if line.ok() {
+			acked++
+		} else {
+			failed++
+		}
 	}
-	if acked > 1 && last > first {
-		perSecond = float64(acked-1) / (float64(last-first) / 1000)
+	if last > first {
+		seconds := float64(last-first) / 1000
+		ok, tried = float64(acked)/seconds, float64(n)/seconds
 	}
-	return perSecond, failed
+	return ok, tried, failed
 }
 
 func (line logLine) ok() bool { return line.result == "ok" }

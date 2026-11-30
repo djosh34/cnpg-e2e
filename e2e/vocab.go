@@ -490,17 +490,19 @@ func (s *scenario) acknowledgedOn(ctx context.Context, cluster string) error {
 			lost = append(lost, n)
 		}
 	}
+	var load string
+	for _, what := range []string{"write", "read"} {
+		if what == "write" && !s.writes {
+			continue
+		}
+		ok, tried, failed := log.rate(what)
+		load += fmt.Sprintf("; %ss %.0f ok and %.0f tried a second, target %d, %d failed", what, ok, tried, s.rate, failed)
+	}
 	if len(lost) > 0 {
-		return fmt.Errorf("%d of %d acknowledged writes are not on %s, the first: %s",
-			len(lost), len(acked), primary, strings.Join(lost[:min(5, len(lost))], " "))
+		return fmt.Errorf("%d of %d acknowledged writes are not on %s, the first: %s%s",
+			len(lost), len(acked), primary, strings.Join(lost[:min(5, len(lost))], " "), load)
 	}
-	s.detail = fmt.Sprintf("%d acknowledged writes, all on %s", len(acked), primary)
-	if s.writes {
-		perSecond, failed := log.rate("write")
-		s.detail += fmt.Sprintf("; writes %.0f a second of %d attempted, %d failed", perSecond, s.rate, failed)
-	}
-	perSecond, failed := log.rate("read")
-	s.detail += fmt.Sprintf("; reads %.0f a second of %d attempted, %d failed", perSecond, s.rate, failed)
+	s.detail = fmt.Sprintf("%d acknowledged writes, all on %s%s", len(acked), primary, load)
 	return nil
 }
 
