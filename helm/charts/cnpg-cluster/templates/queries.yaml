@@ -113,10 +113,15 @@ data:
             usage: GAUGE
             description: 0 when the replica has replayed all the WAL its primary reported, else the age of the last transaction it replayed, in seconds
     sync_replication:
-      # Sessions waiting right now for a standby to confirm their commit.
+      # Sessions waiting right now for a standby to confirm their commit, and
+      # whose statement started over 5 s ago. A commit waits milliseconds for
+      # its standby, but at hundreds of commits a second some session waits
+      # at almost every moment, so a count of all waiting sessions would
+      # hardly ever be 0 under load.
       query: |
-        SELECT count(*) AS waiting FROM pg_stat_activity WHERE wait_event = 'SyncRep'
+        SELECT count(*) AS waiting FROM pg_stat_activity
+        WHERE wait_event = 'SyncRep' AND query_start < now() - interval '5 seconds'
       metrics:
         - waiting:
             usage: GAUGE
-            description: Sessions waiting for a synchronous standby to confirm their commit
+            description: Sessions waiting for a synchronous standby to confirm their commit, of a statement that started over 5 s ago
