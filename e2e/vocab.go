@@ -499,8 +499,9 @@ func (s *scenario) acknowledgedOn(ctx context.Context, cluster string) error {
 		load += fmt.Sprintf("; %ss %.0f ok and %.0f tried a second, target %d, %d failed", what, ok, tried, s.rate, failed)
 	}
 	if len(lost) > 0 {
-		return fmt.Errorf("%d of %d acknowledged writes are not on %s, the first: %s%s",
-			len(lost), len(acked), primary, strings.Join(lost[:min(5, len(lost))], " "), load)
+		s.detail = fmt.Sprintf("%d acknowledged writes, %d not on %s%s", len(acked), len(lost), primary, load)
+		return fmt.Errorf("%d of %d acknowledged writes are not on %s, the first: %s",
+			len(lost), len(acked), primary, strings.Join(lost[:min(5, len(lost))], " "))
 	}
 	s.detail = fmt.Sprintf("%d acknowledged writes, all on %s%s", len(acked), primary, load)
 	return nil
