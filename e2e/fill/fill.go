@@ -139,18 +139,23 @@ func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error)
 	if err := readTar(archive, staging); err != nil {
 		return err
 	}
+	// A tar cut between two files reads without an error. The layouts of
+	// the images come last in the archive, each with oci-layout as its last
+	// file, so the archive is whole when every one of them is.
+	images := filepath.Join(staging, "images")
+	for _, image := range m.Pinned {
+		_, digest, _ := strings.Cut(image, "@")
+		_, hex, _ := strings.Cut(digest, ":")
+		if _, err := os.Stat(filepath.Join(images, hex, "oci-layout")); err != nil {
+			return fmt.Errorf("%s is not complete: %w", archive, err)
+		}
+	}
 	var plain []string
 	if plainHTTP {
 		plain = append(plain, host)
 	}
-	if err := registry.Push(ctx, registry.Client(plain...), m.Pinned, filepath.Join(staging, "images"), host); err != nil {
+	if err := registry.Push(ctx, registry.Client(plain...), m.Pinned, images, host); err != nil {
 		return err
-	}
-	// A registry that has the images already reads none of them, and a tar
-	// cut between two files reads without an error. registry.tar is the
-	// last file of files/ in the archive.
-	if _, err := os.Stat(filepath.Join(staging, Dir, "registry.tar")); err != nil {
-		return fmt.Errorf("%s is not complete: %w", archive, err)
 	}
 	if err := os.RemoveAll(Dir); err != nil {
 		return err
