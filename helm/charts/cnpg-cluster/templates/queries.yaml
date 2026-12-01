@@ -131,3 +131,35 @@ data:
         - longest_seconds:
             usage: GAUGE
             description: How long the oldest waiting statement has run, in seconds
+    sync_waiters:
+      # Evidence: each session waiting for a standby whose statement has run
+      # over 1 s, with what it is.
+      query: |
+        SELECT pid::text AS pid, coalesce(application_name, '') AS application_name, backend_type,
+               left(regexp_replace(coalesce(query, ''), '\s+', ' ', 'g'), 80) AS statement, state,
+               extract(epoch FROM clock_timestamp() - query_start) AS seconds,
+               coalesce(extract(epoch FROM clock_timestamp() - xact_start), -1) AS xact_seconds
+        FROM pg_stat_activity
+        WHERE wait_event = 'SyncRep' AND clock_timestamp() - query_start > interval '1 second'
+      metrics:
+        - pid:
+            usage: LABEL
+            description: The session's pid
+        - application_name:
+            usage: LABEL
+            description: The session's application_name
+        - backend_type:
+            usage: LABEL
+            description: The session's backend type
+        - statement:
+            usage: LABEL
+            description: The start of the session's statement
+        - state:
+            usage: LABEL
+            description: The session's state
+        - seconds:
+            usage: GAUGE
+            description: How long its statement has run, in seconds
+        - xact_seconds:
+            usage: GAUGE
+            description: How long its transaction has run, in seconds, or -1

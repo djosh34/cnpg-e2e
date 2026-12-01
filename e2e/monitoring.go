@@ -657,6 +657,8 @@ var evidenceQueries = []string{
 	`ALERTS{alertname=~"CNPGWritesBlocked|CNPGBackupFailing"}`,
 	`cnpg_sync_replication_waiting`,
 	`cnpg_sync_replication_longest_seconds`,
+	`cnpg_sync_waiters_seconds`,
+	`cnpg_sync_waiters_xact_seconds`,
 	`barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`,
 	`barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp`,
 	`cnpg_pg_stat_archiver_last_archived_time`,
