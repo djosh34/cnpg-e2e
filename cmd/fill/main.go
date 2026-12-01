@@ -38,12 +38,15 @@ func run(args []string) error {
 		return errors.New(usage)
 	}
 	ctx := context.Background()
-	flags := flag.NewFlagSet("fill "+args[0], flag.ContinueOnError)
+	flags := flag.NewFlagSet("fill "+args[0], flag.ExitOnError)
 	switch args[0] {
 	case "fetch":
 		file := flags.String("versions", versions.File, "the versions file")
 		out := flags.String("o", "fill.tar", "the archive to write")
-		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 0 {
 			return errors.New(usage)
 		}
 		data, err := os.ReadFile(*file)
@@ -53,7 +56,10 @@ func run(args []string) error {
 		return fill.Fetch(ctx, data, *out)
 	case "push":
 		plain := flags.Bool("plain-http", false, "reach the registry over HTTP")
-		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 2 {
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 2 {
 			return errors.New(usage)
 		}
 		return fill.Push(ctx, flags.Arg(0), flags.Arg(1), *plain)

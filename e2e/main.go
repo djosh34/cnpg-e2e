@@ -93,15 +93,6 @@ func run(o options, args []string) error {
 	case o.fill == "":
 		return errors.New("no -fill <archive>; make one with go run ./cmd/fill fetch")
 	}
-	if o.baseline == "" {
-		upgrade, err := installsMain(args[0])
-		if err != nil {
-			return err
-		}
-		if upgrade {
-			return errors.New("the upgrade needs -baseline <archive>: go run ./e2e baseline <main's versions file> prints its versions file, and go run ./cmd/fill fetch -versions <that file> -o <archive> makes it")
-		}
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Minute)

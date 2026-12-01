@@ -109,8 +109,12 @@ func Fetch(ctx context.Context, data []byte, archive string) (err error) {
 
 // Push puts the archive's files/ into Dir, anew, and copies its images
 // into the registry at host. It unpacks the whole archive next to Dir
-// first, so a broken archive leaves Dir as it was.
+// first, so a broken archive leaves Dir as it was. The archive must not be
+// in Dir.
 func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error) {
+	if rel, err := filepath.Rel(Dir, archive); err == nil && filepath.IsLocal(rel) {
+		return fmt.Errorf("%s is in %s, which push replaces", archive, Dir)
+	}
 	data, err := Versions(archive)
 	if err != nil {
 		return err
@@ -126,6 +130,12 @@ func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error)
 	defer func() { err = errors.Join(err, os.RemoveAll(staging)) }()
 	if err := readTar(archive, staging); err != nil {
 		return err
+	}
+	// A tar cut between two files reads without an error.
+	for _, want := range []string{Dir + "/helm.tar", Dir + "/registry.tar", "images"} {
+		if _, err := os.Stat(filepath.Join(staging, want)); err != nil {
+			return fmt.Errorf("%s is not complete: %w", archive, err)
+		}
 	}
 	if err := os.RemoveAll(Dir); err != nil {
 		return err

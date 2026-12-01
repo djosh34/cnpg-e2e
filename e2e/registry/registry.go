@@ -18,13 +18,15 @@ import (
 )
 
 // Client is a registry client with the logins of docker login, with a
-// token per repository on each host it meets. It reaches each host of
-// plainHTTP over HTTP. Make a new one for each repository a login reads as
-// well: with one client for several, dhi.io answered unauthorized from the
-// second repository on, and Docker Hub's settings come before any default.
+// token per repository on every host. It reaches each host of plainHTTP
+// over HTTP. Make a new one for each repository a login reads as well:
+// with one client for several, dhi.io answered unauthorized from the
+// second repository on.
 func Client(plainHTTP ...string) *regclient.RegClient {
 	opts := []regclient.Opt{
 		regclient.WithConfigHostDefault(config.Host{RepoAuth: true}),
+		// Docker Hub is set up before the default applies.
+		regclient.WithConfigHost(config.Host{Name: config.DockerRegistry, RepoAuth: true}),
 		regclient.WithDockerCreds(), regclient.WithUserAgent("cnpg-e2e"),
 	}
 	for _, host := range plainHTTP {

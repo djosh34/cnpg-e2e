@@ -81,7 +81,7 @@ jobs:
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     outputs:
-      baseline: ${{ steps.baseline.outcome }}
+      baseline: ${{ steps.baseline-upload.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,7 +116,9 @@ jobs:
           git show origin/main:versions/versions.yaml >"$RUNNER_TEMP/main.yaml"
           go run ./e2e -fill fill.tar baseline "$RUNNER_TEMP/main.yaml" >"$RUNNER_TEMP/baseline.yaml"
           go run ./cmd/fill fetch -versions "$RUNNER_TEMP/baseline.yaml" -o baseline.tar
-      - if: steps.baseline.outcome == 'success'
+      - id: baseline-upload
+        if: steps.baseline.outcome == 'success'
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: baseline
