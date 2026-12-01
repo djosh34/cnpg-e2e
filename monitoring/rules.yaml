@@ -276,9 +276,11 @@ groups:
       # with its node sends no stale marker, and its last sample would
       # otherwise count for the evaluator's lookback. Each series on its own:
       # an instance that comes back under a new address has a new series. It
-      # keeps firing 30 s after one sample without a waiter, as when clients
-      # time out and connect again. A standby that streams but replays slowly
-      # moves the confirmed WAL, so slow commits do not fire it.
+      # keeps firing for 30 s after the condition ends, so one sample without
+      # a waiter, as when clients time out and connect again, does not
+      # resolve it. It misses two cases: a standby that streams but replays
+      # slowly moves the confirmed WAL, and clients that leave no session
+      # waiting at some sample in every 30 s never meet the condition.
       - alert: CNPGWritesBlocked
         expr: |
           max by (namespace, cluster, pod) (
@@ -294,7 +296,7 @@ groups:
           severity: critical
         annotations:
           summary: Commits on {{ $labels.pod }} of {{ $labels.namespace }}/{{ $labels.cluster }} wait for a synchronous standby.
-          description: "{{ $value }} sessions wait for a standby to confirm their commit. Reads still work."
+          description: "{{ $value }} sessions waited for a standby to confirm their commit at the last sample that matched. Reads still work."
 
   # The alerts of the k3s and etcd certificates, cert-manager's certificates
   # and the data volumes, from the kubelet's and cert-manager's own metrics.

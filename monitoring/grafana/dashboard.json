@@ -379,7 +379,7 @@
    "id": 3,
    "type": "stat",
    "title": "Writes blocked",
-   "description": "Sessions waiting right now for a synchronous standby to confirm their commit. Orange while any wait; red while CNPGWritesBlocked fires, after 30 s of waiting with no WAL confirmed.",
+   "description": "Sessions waiting right now for a synchronous standby to confirm their commit. Orange while any wait; red while CNPGWritesBlocked fires: sessions waited at every sample of the last 30 s and the standbys confirmed no WAL, and for 30 s after.",
    "datasource": {
     "type": "prometheus",
     "uid": "${datasource}"
