@@ -109,8 +109,8 @@ func Fetch(ctx context.Context, data []byte, archive string) (err error) {
 
 // Push copies the archive's images into the registry at host, then puts
 // its files/ into Dir, anew. It unpacks the whole archive next to Dir
-// first. The images come last in the archive, so one cut short fails the
-// push and leaves Dir as it was. The archive must not be in Dir.
+// first, and leaves Dir as it was when the archive is cut short. The
+// archive must not be in Dir.
 func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error) {
 	dir, err := filepath.Abs(Dir)
 	if err != nil {
@@ -145,6 +145,12 @@ func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error)
 	}
 	if err := registry.Push(ctx, registry.Client(plain...), m.Pinned, filepath.Join(staging, "images"), host); err != nil {
 		return err
+	}
+	// A registry that has the images already reads none of them, and a tar
+	// cut between two files reads without an error. registry.tar is the
+	// last file of files/ in the archive.
+	if _, err := os.Stat(filepath.Join(staging, Dir, "registry.tar")); err != nil {
+		return fmt.Errorf("%s is not complete: %w", archive, err)
 	}
 	if err := os.RemoveAll(Dir); err != nil {
 		return err

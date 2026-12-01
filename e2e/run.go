@@ -50,7 +50,7 @@ func runScenario(ctx context.Context, name string, o options) error {
 	}
 	if upgrade, err := installsMain(name); err != nil || upgrade && o.baseline == "" {
 		if err == nil {
-			err = fmt.Errorf("the upgrade needs -baseline <archive>: go run ./e2e -fill %q baseline <main's versions file> prints its versions file, and go run ./cmd/fill fetch -versions <that file> -o <archive> makes it", o.fill)
+			err = fmt.Errorf("the upgrade needs -baseline <archive>: go run ./e2e -fill %s baseline <main's versions file> prints its versions file, and go run ./cmd/fill fetch -versions <that file> -o <archive> makes it", "'"+strings.ReplaceAll(o.fill, "'", `'\''`)+"'")
 		}
 		out, yamlErr := yaml.Marshal(outcome{Name: name, Result: "failed", Error: err.Error(), Cache: "not used"})
 		return errors.Join(err, yamlErr, res.write("report.yaml", string(out)))
