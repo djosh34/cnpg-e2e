@@ -27,7 +27,6 @@ Feature: Recovery
     Given a running cluster
     When replica 1's node is killed
     And 1229 MB of WAL is written on the primary
-    Then CNPGWritesBlocked may fire for the primary
     When 360 s pass after the kill
     And the store is stopped
     And the node starts

@@ -14,7 +14,6 @@ Feature: A broken store
     Then the primary's WAL is waiting for the store
     When the primary's node is killed
     Then another instance is primary < 900 s
-    And CNPGWritesBlocked may fire for the new primary
     And writing is healthy < 900 s after the kill
     When 120 s pass after the kill
     And the node starts
@@ -26,7 +25,6 @@ Feature: A broken store
     Then the new primary's WAL is waiting for the store
     When a replica is promoted
     Then the new primary is primary < 900 s
-    And CNPGWritesBlocked may fire for the new primary
     And writing is healthy < 900 s after the promote
     When 60 s pass
     And the store starts
@@ -47,7 +45,6 @@ Feature: A broken store
     Then the primary's WAL is waiting for the store
     When the primary's node is killed
     Then another instance is primary < 900 s
-    And CNPGWritesBlocked may fire for the new primary
     And writing is healthy < 900 s after the kill
     When 120 s pass after the kill
     And the node starts
@@ -59,7 +56,6 @@ Feature: A broken store
     Then the new primary's WAL is waiting for the store
     When a replica is promoted
     Then the new primary is primary < 900 s
-    And CNPGWritesBlocked may fire for the new primary
     And writing is healthy < 900 s after the promote
     When 60 s pass
     And the store starts
