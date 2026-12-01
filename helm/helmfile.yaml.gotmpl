@@ -17,7 +17,6 @@
 {{- range $name, $i := $v.images }}
 {{- $_ := set $ref $name (printf "%s/%s:%s@%s" $i.registry $i.repository $i.tag $i.digest) }}
 {{- end }}
-{{- $img := $v.images }}
 {{- $present := eq (requiredEnv "REGISTRY_PRESENT") "true" }}
 {{- $restore := eq (env "PG_RESTORE") "true" }}
 {{- $ca := requiredEnv "COMPANY_CA" }}
@@ -48,7 +47,7 @@ releases:
     needs: {{ if $present }}[]{{ else }}[registry/registry]{{ end }}
     values:
       - image: {{ $ref.pause | toJson }}
-        images: {{ values $ref | sortAlpha | toJson }}
+        images: {{ values $ref | toJson }}
 
   - name: cert-manager
     namespace: cert-manager
@@ -56,15 +55,15 @@ releases:
     needs: [registry/prepull]
     values:
       - cert-manager-chart:
-          image: {{ index $img "cert-manager-controller" | toJson }}
+          image: {{ index $v.images "cert-manager-controller" | toJson }}
           webhook:
-            image: {{ index $img "cert-manager-webhook" | toJson }}
+            image: {{ index $v.images "cert-manager-webhook" | toJson }}
           cainjector:
-            image: {{ index $img "cert-manager-cainjector" | toJson }}
+            image: {{ index $v.images "cert-manager-cainjector" | toJson }}
           acmesolver:
-            image: {{ index $img "cert-manager-acmesolver" | toJson }}
+            image: {{ index $v.images "cert-manager-acmesolver" | toJson }}
           startupapicheck:
-            image: {{ index $img "cert-manager-startupapicheck" | toJson }}
+            image: {{ index $v.images "cert-manager-startupapicheck" | toJson }}
 
   - name: cnpg
     namespace: cnpg-system
@@ -72,7 +71,7 @@ releases:
     needs: [registry/prepull]
     values:
       # The chart has no digest field, so the digest is in the tag.
-      {{- $cnpg := index $img "cloudnative-pg" }}
+      {{- $cnpg := index $v.images "cloudnative-pg" }}
       - cloudnative-pg-chart:
           image:
             repository: {{ printf "%s/%s" $cnpg.registry $cnpg.repository | toJson }}
@@ -85,8 +84,8 @@ releases:
     needs: [cert-manager/cert-manager, cnpg-system/cnpg]
     values:
       # The chart has no digest fields, so each digest is in its tag.
-      {{- $plugin := index $img "plugin-barman-cloud" }}
-      {{- $sidecar := index $img "plugin-barman-cloud-sidecar" }}
+      {{- $plugin := index $v.images "plugin-barman-cloud" }}
+      {{- $sidecar := index $v.images "plugin-barman-cloud-sidecar" }}
       - plugin-barman-cloud:
           image:
             registry: {{ $plugin.registry | toJson }}
@@ -169,7 +168,7 @@ releases:
       - opentelemetry-collector-chart: &otel
           command:
             name: {{ (index $v "opentelemetry-collector").command | toJson }}
-          {{- $otel := index $img "opentelemetry-collector" }}
+          {{- $otel := index $v.images "opentelemetry-collector" }}
           image:
             repository: {{ printf "%s/%s" $otel.registry $otel.repository | toJson }}
             tag: {{ $otel.tag | toJson }}

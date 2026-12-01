@@ -161,9 +161,6 @@ func installed(ctx context.Context, s *scenario, _ args) error {
 // mainInstalled: "main's versions file is installed": the -baseline
 // archive, as A of the upgrade.
 func mainInstalled(ctx context.Context, s *scenario, _ args) error {
-	if s.baseline == "" {
-		return errors.New("the upgrade needs -baseline <archive>: go run ./e2e baseline <main's versions file> prints its versions file, and go run ./cmd/fill fetch -versions <that file> -o <archive> makes it")
-	}
 	data, err := fill.Versions(s.baseline)
 	if err != nil {
 		return fmt.Errorf("the -baseline archive: %w", err)
@@ -175,14 +172,20 @@ func mainInstalled(ctx context.Context, s *scenario, _ args) error {
 }
 
 // printBaseline prints the versions file of A of the upgrade: main's, from
-// file, with k3s.previous of versions/versions.yaml as its k3s, the minor
-// before the run's.
-func printBaseline(file string) error {
+// file, with k3s.previous of the run's as its k3s, the minor before the
+// run's. The run's is the one in archive, or versions/versions.yaml
+// without one.
+func printBaseline(file, archive string) error {
 	main, err := os.ReadFile(file)
 	if err != nil {
 		return err
 	}
-	run, err := os.ReadFile(versions.File)
+	var run []byte
+	if archive != "" {
+		run, err = fill.Versions(archive)
+	} else {
+		run, err = os.ReadFile(versions.File)
+	}
 	if err != nil {
 		return err
 	}
@@ -193,7 +196,7 @@ func printBaseline(file string) error {
 	k3s, ok := b["k3s"].(map[string]any)
 	previous, ok2 := k3s["previous"].(map[string]any)
 	if !ok || !ok2 || a == nil {
-		return fmt.Errorf("no k3s.previous in %s, or nothing in %s", versions.File, file)
+		return fmt.Errorf("no k3s.previous in the run's versions file, or nothing in %s", file)
 	}
 	for k, v := range previous {
 		k3s[k] = v

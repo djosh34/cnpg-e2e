@@ -7,8 +7,8 @@
 // fetch, on a machine with internet and a docker login to each registry of
 // the versions file that asks for one, downloads every file of the
 // versions file, builds the wrapper charts of helm/ and copies every image
-// of the cluster into one archive, fill.tar by default. It runs on
-// linux/amd64. push, next to the nodes, puts the archive's files into
+// of the cluster into one archive, fill.tar by default. push, next to the
+// nodes, puts the archive's files into
 // files/, where Ansible copies them from, and copies its images into the
 // registry the nodes read, such as the writable Distribution on their S3
 // bucket.
@@ -38,7 +38,7 @@ func run(args []string) error {
 		return errors.New(usage)
 	}
 	ctx := context.Background()
-	flags := flag.NewFlagSet("fill "+args[0], flag.ExitOnError)
+	flags := flag.NewFlagSet("fill "+args[0], flag.ContinueOnError)
 	switch args[0] {
 	case "fetch":
 		file := flags.String("versions", versions.File, "the versions file")

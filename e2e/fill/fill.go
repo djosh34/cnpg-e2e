@@ -108,7 +108,8 @@ func Fetch(ctx context.Context, data []byte, archive string) (err error) {
 }
 
 // Push puts the archive's files/ into Dir, anew, and copies its images
-// into the registry at host.
+// into the registry at host. It unpacks the whole archive next to Dir
+// first, so a broken archive leaves Dir as it was.
 func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error) {
 	data, err := Versions(archive)
 	if err != nil {
@@ -118,27 +119,25 @@ func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error)
 	if err != nil {
 		return fmt.Errorf("the versions file of %s: %w", archive, err)
 	}
-	tmp, err := os.MkdirTemp("", "fill-")
+	staging, err := os.MkdirTemp(filepath.Dir(filepath.Clean(Dir)), ".fill-")
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(tmp)) }()
+	defer func() { err = errors.Join(err, os.RemoveAll(staging)) }()
+	if err := readTar(archive, staging); err != nil {
+		return err
+	}
 	if err := os.RemoveAll(Dir); err != nil {
 		return err
 	}
-	if err := readTar(archive, func(name string) string {
-		if strings.HasPrefix(name, Dir+"/") {
-			return name
-		}
-		return filepath.Join(tmp, name)
-	}); err != nil {
+	if err := os.Rename(filepath.Join(staging, Dir), Dir); err != nil {
 		return err
 	}
 	var plain []string
 	if plainHTTP {
 		plain = append(plain, host)
 	}
-	return registry.Push(ctx, registry.Client(plain...), m.Pinned, filepath.Join(tmp, "images"), host)
+	return registry.Push(ctx, registry.Client(plain...), m.Pinned, filepath.Join(staging, "images"), host)
 }
 
 // Versions is the versions file in the archive.
@@ -231,20 +230,20 @@ func Untar(archive, dir string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	return unpack(tar.NewReader(z), archive, func(name string) string { return filepath.Join(dir, name) })
+	return unpack(tar.NewReader(z), archive, dir)
 }
 
-// readTar unpacks a plain tar archive, each file to the path to gives for
-// its name.
-func readTar(archive string, to func(name string) string) error {
+// readTar unpacks a plain tar archive into dir.
+func readTar(archive, dir string) error {
 	f, err := os.Open(archive)
 	if err != nil {
 		return err
 	}
-	return errors.Join(unpack(tar.NewReader(f), archive, to), f.Close())
+	return errors.Join(unpack(tar.NewReader(f), archive, dir), f.Close())
 }
 
-func unpack(r *tar.Reader, archive string, to func(name string) string) error {
+// unpack writes each file of the archive under dir, and none outside it.
+func unpack(r *tar.Reader, archive, dir string) error {
 	for {
 		h, err := r.Next()
 		if errors.Is(err, io.EOF) {
@@ -256,7 +255,7 @@ func unpack(r *tar.Reader, archive string, to func(name string) string) error {
 		if !filepath.IsLocal(h.Name) {
 			return fmt.Errorf("%s: %s is outside the archive", archive, h.Name)
 		}
-		file := to(h.Name)
+		file := filepath.Join(dir, h.Name)
 		switch h.Typeflag {
 		case tar.TypeDir:
 			err = os.MkdirAll(file, 0o755)

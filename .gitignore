@@ -3,3 +3,4 @@
 /helm/charts/*/charts/
 /helm/charts/*/Chart.lock
 /*.tar
+/.fill-*

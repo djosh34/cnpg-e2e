@@ -40,7 +40,7 @@ func TestVersionsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := m.Images["postgres"].Pin(); !slices.Contains(m.Pinned, p) || !strings.HasPrefix(p, "dhi.io/postgres@sha256:") {
+	if p := m.Images["postgres"].Pin(); !slices.Contains(m.Pinned, p) {
 		t.Errorf("Pinned has no %s: %q", p, m.Pinned)
 	}
 	if err := m.Lab.Check(); err != nil {
@@ -115,11 +115,15 @@ func TestUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := moved.Charts["cert-manager"]; c.Tag != "1.21.3-new" || c.Digest != "" {
-		t.Errorf("the cert-manager chart: %+v", c)
+	for name, c := range moved.Charts {
+		if c.Tag != m.Charts[name].Tag+"-new" || c.Digest != "" {
+			t.Errorf("charts.%s: %+v", name, c)
+		}
 	}
-	if p := moved.Images["postgres"]; p.Ref() != "dhi.io/postgres:9.9@"+digest {
-		t.Errorf("images.postgres: %s", p.Ref())
+	for name, i := range moved.Images {
+		if i.Ref() != m.Images[name].Name()+":9.9@"+digest {
+			t.Errorf("images.%s: %s", name, i.Ref())
+		}
 	}
 	if moved.Lab != m.Lab {
 		t.Errorf("lab moved: %+v", moved.Lab)

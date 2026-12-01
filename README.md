@@ -17,7 +17,7 @@ az acr login --name <registry>
 
 ## Production
 
-On a linux/amd64 machine with Go and internet, from the checkout:
+On a machine with Go and internet, from the checkout:
 
 ```bash
 docker login dhi.io
@@ -44,11 +44,11 @@ go run ./e2e list
 go run ./e2e -fill fill.tar <scenario>
 ```
 
-A scenario reads the versions file from the archive and pulls nothing from its sources; Docker pulls only the lab's images under `lab`. The upgrade scenarios also need the archive of main's versions file:
+A scenario reads the versions file from the archive and pulls nothing from the cluster's sources. What only the lab runs, under `lab`, is not in the archive: Docker pulls the lab's images, and the e2e downloads kubectl and kubectl-cnpg. The upgrade scenarios also need the archive of main's versions file, with the run's `k3s.previous`:
 
 ```bash
 git show origin/main:versions/versions.yaml >main.yaml
-go run ./e2e baseline main.yaml >baseline.yaml
+go run ./e2e -fill fill.tar baseline main.yaml >baseline.yaml
 go run ./cmd/fill fetch -versions baseline.yaml -o baseline.tar
 go run ./e2e -fill fill.tar -baseline baseline.tar upgrade
 ```

@@ -234,16 +234,20 @@ func loadImage(ctx context.Context, archive, name string) (_ string, err error) 
 	return image, nil
 }
 
-// useRyuk pulls the Ryuk of the versions file and tags it as the image
-// Testcontainers starts, its repository and tag on Docker Hub, such as
+// ryukName is the name testcontainers-go starts Ryuk by, with the tag of
+// its version. Its own constant for it is deprecated.
+const ryukName = "testcontainers/ryuk:"
+
+// useRyuk pulls the Ryuk of the versions file, wherever the file keeps
+// it, and tags it as the image Testcontainers starts, such as
 // testcontainers/ryuk:0.14.0. Testcontainers then finds it and pulls
-// nothing.
+// nothing. lab.ryuk's tag must be the one testcontainers-go asks for.
 func useRyuk(ctx context.Context, ryuk versions.Image) error {
 	pinned := ryuk.Name() + "@" + ryuk.Digest
 	if _, err := command(ctx, "docker", "pull", "--quiet", pinned); err != nil {
 		return err
 	}
-	_, err := command(ctx, "docker", "tag", pinned, ryuk.Repository+":"+ryuk.Tag)
+	_, err := command(ctx, "docker", "tag", pinned, ryukName+ryuk.Tag)
 	return err
 }
 

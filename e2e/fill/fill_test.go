@@ -67,7 +67,7 @@ func TestUnpackOutside(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	err := unpack(tar.NewReader(&buf), "a.tar", func(name string) string { return filepath.Join(dir, name) })
+	err := unpack(tar.NewReader(&buf), "a.tar", dir)
 	if err == nil || !strings.Contains(err.Error(), "outside the archive") {
 		t.Errorf("unpack of ../x: %v", err)
 	}

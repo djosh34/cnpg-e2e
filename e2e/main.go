@@ -3,14 +3,15 @@
 //
 //	go run ./e2e -fill <archive> [-baseline <archive>] [-push] <scenario>
 //	go run ./e2e list [<scenario>...]
-//	go run ./e2e baseline <main's versions file>
+//	go run ./e2e [-fill <archive>] baseline <main's versions file>
 //	go run ./e2e report
 //
 // A scenario installs from the archive of go run ./cmd/fill fetch and runs
 // on the versions file in it; it reads nothing from the sources but the
 // lab's images and tools. The upgrade first installs the -baseline
 // archive, fetched from the versions file that baseline prints: main's
-// with k3s.previous of versions/versions.yaml as its k3s. A scenario on a
+// with k3s.previous of the run's as its k3s, the -fill archive's or else
+// versions/versions.yaml. A scenario on a
 // running cluster starts from the cache of the merge base with
 // origin/main, in lab.cache of the versions file, when git and the cache
 // have it. -push saves the cluster after install passed as that cache,
@@ -32,6 +33,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -81,7 +83,7 @@ func run(o options, args []string) error {
 	case len(args) == 1 && args[0] == "report":
 		return report(all)
 	case len(args) == 2 && args[0] == "baseline":
-		return printBaseline(args[1])
+		return printBaseline(args[1], o.fill)
 	case len(args) != 1:
 		return errors.New("usage: go run ./e2e -fill <archive> [-baseline <archive>] [-push] <scenario> | list [<scenario>...] | baseline <main's versions file> | report")
 	case !slices.Contains(all, args[0]):
@@ -90,6 +92,15 @@ func run(o options, args []string) error {
 		return errors.New("only install pushes")
 	case o.fill == "":
 		return errors.New("no -fill <archive>; make one with go run ./cmd/fill fetch")
+	}
+	if o.baseline == "" {
+		upgrade, err := installsMain(args[0])
+		if err != nil {
+			return err
+		}
+		if upgrade {
+			return errors.New("the upgrade needs -baseline <archive>: go run ./e2e baseline <main's versions file> prints its versions file, and go run ./cmd/fill fetch -versions <that file> -o <archive> makes it")
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -123,6 +134,34 @@ func scenarios() ([]string, error) {
 	}
 	slices.Sort(names)
 	return names, nil
+}
+
+// installsMain is whether the scenario tagged @name installs main's
+// versions file, from the -baseline archive: whether its lines, up to the
+// next tag, say so.
+func installsMain(name string) (bool, error) {
+	files, err := filepath.Glob(filepath.Join(featuresDir, "*.feature"))
+	if err != nil {
+		return false, err
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return false, err
+		}
+		tags := tagLine.FindAllStringSubmatchIndex(string(data), -1)
+		for i, m := range tags {
+			if string(data[m[2]:m[3]]) != name {
+				continue
+			}
+			end := len(data)
+			if i+1 < len(tags) {
+				end = tags[i+1][0]
+			}
+			return strings.Contains(string(data[m[1]:end]), "main's versions file is installed"), nil
+		}
+	}
+	return false, nil
 }
 
 // outcome is a scenario's entry of report.yaml.

@@ -182,6 +182,9 @@ func Update(data []byte, move func(Image) (Image, error)) ([]byte, error) {
 			}
 			f := fields(n.Content[i])
 			if to.Tag != from.Tag {
+				if f["tag"] == nil {
+					return nil, fmt.Errorf("%s.%s has no tag of its own to set", section, n.Content[i-1].Value)
+				}
 				edits = append(edits, edit{f["tag"], to.Tag})
 			}
 			if to.Digest != from.Digest {
