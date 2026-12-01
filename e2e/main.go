@@ -1,15 +1,24 @@
 // Command e2e runs one scenario of e2e/features on this machine's Docker,
 // from the root of the checkout, with only Go and Docker:
 //
-//	go run ./e2e <scenario>
+//	go run ./e2e -fill <archive> [-baseline <archive>] [-push] <scenario>
 //	go run ./e2e list [<scenario>...]
-//	go run ./e2e -push install
+//	go run ./e2e [-fill <archive>] baseline <main's versions file>
 //	go run ./e2e report
 //
-// list prints the scenarios as JSON, all or those named. -push saves the
-// cluster after install passed as the cache of this commit and pushes it,
-// which needs docker login to ghcr.io. report prints the report.yaml of
-// every scenario in results/. A run writes its files to
+// A scenario installs from the archive of go run ./cmd/fill fetch and runs
+// on the versions file in it; it reads nothing from the sources but the
+// lab's images and tools. The upgrade first installs the -baseline
+// archive, fetched from the versions file that baseline prints: main's
+// with k3s.previous of the run's as its k3s, the -fill archive's or else
+// versions/versions.yaml. A scenario on a
+// running cluster starts from the cache of the merge base with
+// origin/main, in lab.cache of the versions file, when git and the cache
+// have it. -push saves the cluster after install passed as that cache,
+// which needs a docker login with the right to push there.
+//
+// list prints the scenarios as JSON, all or those named. report prints the
+// report.yaml of every scenario in results/. A run writes its files to
 // results/<scenario>/.
 package main
 
@@ -24,6 +33,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -33,16 +43,25 @@ import (
 const featuresDir = "e2e/features"
 
 func main() {
-	push := flag.Bool("push", false, "save the cluster after install passed as the cache of this commit, and push it")
+	var o options
+	flag.StringVar(&o.fill, "fill", "", "the archive of go run ./cmd/fill fetch to install")
+	flag.StringVar(&o.baseline, "baseline", "", "the archive the upgrade installs first")
+	flag.BoolVar(&o.push, "push", false, "save the cluster after install passed as the cache of this commit, and push it")
 	flag.Parse()
-	err := run(*push, flag.Args())
+	err := run(o, flag.Args())
 	if err != nil {
 		say(os.Stderr, "e2e: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(push bool, args []string) error {
+// options are the flags of a scenario.
+type options struct {
+	fill, baseline string
+	push           bool
+}
+
+func run(o options, args []string) error {
 	all, err := scenarios()
 	if err != nil {
 		return err
@@ -63,18 +82,22 @@ func run(push bool, args []string) error {
 		return err
 	case len(args) == 1 && args[0] == "report":
 		return report(all)
+	case len(args) == 2 && args[0] == "baseline":
+		return printBaseline(args[1], o.fill)
 	case len(args) != 1:
-		return errors.New("usage: go run ./e2e [-push] <scenario> | list [<scenario>...] | report")
+		return errors.New("usage: go run ./e2e -fill <archive> [-baseline <archive>] [-push] <scenario> | list [<scenario>...] | baseline <main's versions file> | report")
 	case !slices.Contains(all, args[0]):
 		return fmt.Errorf("no scenario %s; go run ./e2e list names them", args[0])
-	case push && args[0] != "install":
+	case o.push && args[0] != "install":
 		return errors.New("only install pushes")
+	case o.fill == "":
+		return errors.New("no -fill <archive>; make one with go run ./cmd/fill fetch")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Minute)
 	defer cancel()
-	return runScenario(ctx, args[0], push)
+	return runScenario(ctx, args[0], o)
 }
 
 var tagLine = regexp.MustCompile(`(?m)^\s*@([a-z0-9-]+)\s*$`)
@@ -102,6 +125,34 @@ func scenarios() ([]string, error) {
 	}
 	slices.Sort(names)
 	return names, nil
+}
+
+// installsMain is whether the scenario tagged @name installs main's
+// versions file, from the -baseline archive: whether its lines, up to the
+// next tag, say so.
+func installsMain(name string) (bool, error) {
+	files, err := filepath.Glob(filepath.Join(featuresDir, "*.feature"))
+	if err != nil {
+		return false, err
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return false, err
+		}
+		tags := tagLine.FindAllStringSubmatchIndex(string(data), -1)
+		for i, m := range tags {
+			if string(data[m[2]:m[3]]) != name {
+				continue
+			}
+			end := len(data)
+			if i+1 < len(tags) {
+				end = tags[i+1][0]
+			}
+			return strings.Contains(string(data[m[1]:end]), "main's versions file is installed"), nil
+		}
+	}
+	return false, nil
 }
 
 // outcome is a scenario's entry of report.yaml.

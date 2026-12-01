@@ -28,8 +28,9 @@ func TestRepository(t *testing.T) {
 	}
 }
 
-// Every image and chart of the cluster is one of this repo's packages, and
-// the lab is complete.
+// Every image is registry, repository, tag and digest, every chart the same
+// without a digest, none in the cache's repository, and the lab is
+// complete.
 func TestVersionsFile(t *testing.T) {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -39,81 +40,100 @@ func TestVersionsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name, digest, _ := strings.Cut(m.PostgreSQL.ImageName, "@")
-	if !slices.Contains(m.Pinned, Repository(name)+"@"+digest) {
-		t.Errorf("Pinned has no %s: %q", m.PostgreSQL.ImageName, m.Pinned)
-	}
-	for _, image := range m.Pinned {
-		if !strings.HasPrefix(image, Packages+"/") {
-			t.Errorf("%s is not one of this repo's packages", image)
-		}
-	}
-	for name, c := range m.Charts {
-		if c.Repository != "oci://"+Packages {
-			t.Errorf("the chart %s is in %s", name, c.Repository)
-		}
+	if p := m.Images["postgres"].Pin(); !slices.Contains(m.Pinned, p) {
+		t.Errorf("Pinned has no %s: %q", p, m.Pinned)
 	}
 	if err := m.Lab.Check(); err != nil {
 		t.Error(err)
 	}
-}
-
-func TestUnpinned(t *testing.T) {
-	_, err := Parse([]byte("agent:\n  image:\n    repository: ghcr.io/a/b\n    tag: \"1\"\ncharts:\n  c: {name: c, repository: oci://r, version: 1.x}\n"))
-	if err == nil || !strings.Contains(err.Error(), "the image agent.image has no digest") ||
-		!strings.Contains(err.Error(), "charts.c needs name, repository and an exact version") {
-		t.Errorf("got %v", err)
+	cache := m.Lab.Cache.Name()
+	if m.Lab.Cache.Registry == "" || m.Lab.Cache.Repository == "" || m.Lab.Cache.Tag != "" || m.Lab.Cache.Digest != "" {
+		t.Errorf("lab.cache is not registry and repository alone: %+v", m.Lab.Cache)
+	}
+	for name, i := range m.Images {
+		if strings.HasPrefix(i.Name(), cache) {
+			t.Errorf("images.%s is in the cache's repository: %s", name, i.Name())
+		}
+	}
+	for name, c := range m.Charts {
+		if strings.HasPrefix(c.Name(), cache) {
+			t.Errorf("charts.%s is in the cache's repository: %s", name, c.Name())
+		}
 	}
 }
 
-// Update moves each pin where move says, in place, and leaves every other
-// line, lab's included, as it is.
+func TestParseErrors(t *testing.T) {
+	for doc, want := range map[string]string{
+		"images:\n  a: {registry: r, repository: a, tag: \"1\"}\n":                                    "images.a needs a digest",
+		"images:\n  a: {repository: a, tag: \"1\", digest: sha256:" + strings.Repeat("a", 64) + "}\n": "images.a needs registry, repository and tag",
+		"charts:\n  c: {registry: r, repository: c, tag: 1.x}\n":                                      "charts.c needs an exact version",
+		"charts:\n  c: {registry: r, repository: c, tag: 1.0.0, digest: sha256:a}\n":                  "charts.c is a chart and has no digest",
+		"k3s: {}\n": "no images",
+	} {
+		if _, err := Parse([]byte(doc)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Parse(%q) = %v, want %q", doc, err, want)
+		}
+	}
+}
+
+// Update moves each image and chart where move says, in place, and leaves
+// every other line, lab's included, as it is.
 func TestUpdate(t *testing.T) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	same, err := Update(data, func(p Pin) (Pin, error) { return p, nil })
+	same, err := Update(data, func(i Image) (Image, error) { return i, nil })
 	if err != nil || string(same) != string(data) {
 		t.Fatalf("Update with no move changed the file: %v", err)
 	}
+	m, err := Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
 	digest := "sha256:" + strings.Repeat("a", 64)
-	calls := map[Pin]int{}
-	out, err := Update(data, func(p Pin) (Pin, error) {
-		calls[p]++
-		if strings.HasPrefix(p.Repository, "docker.io") || !strings.HasPrefix(p.Repository, Packages) {
-			t.Errorf("move of %s, which is not one of this repo's packages", p.Repository)
+	calls := map[Image]int{}
+	out, err := Update(data, func(i Image) (Image, error) {
+		calls[i]++
+		if strings.HasPrefix(i.Name(), m.Lab.Cache.Name()) || i == m.Lab.Ryuk {
+			t.Errorf("move of %s", i.Name())
 		}
-		if p.Digest == "" {
-			return Pin{Repository: p.Repository, Tag: p.Tag + "-new"}, nil
+		if i.Digest == "" {
+			i.Tag += "-new"
+			return i, nil
 		}
-		return Pin{Repository: p.Repository, Tag: "9.9", Digest: digest}, nil
+		i.Tag, i.Digest = "9.9", digest
+		return i, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for p, n := range calls {
-		if n != 1 {
-			t.Errorf("move of %s: %d calls", p, n)
-		}
+	if len(calls) != len(m.Images)+len(m.Charts) {
+		t.Errorf("%d moves, not one for each of %d images and %d charts", len(calls), len(m.Images), len(m.Charts))
 	}
-	m, err := Parse(out)
+	moved, err := Parse(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := m.Charts["cert-manager"]; c.Version != "1.21.3-new" {
-		t.Errorf("the cert-manager chart: %+v", c)
+	for name, c := range moved.Charts {
+		if c.Tag != m.Charts[name].Tag+"-new" || c.Digest != "" {
+			t.Errorf("charts.%s: %+v", name, c)
+		}
 	}
-	if m.PostgreSQL.ImageName != Packages+"/postgres:9.9@"+digest {
-		t.Errorf("postgresql.imageName: %s", m.PostgreSQL.ImageName)
+	for name, i := range moved.Images {
+		if i.Ref() != m.Images[name].Name()+":9.9@"+digest {
+			t.Errorf("images.%s: %s", name, i.Ref())
+		}
+	}
+	if moved.Lab != m.Lab {
+		t.Errorf("lab moved: %+v", moved.Lab)
 	}
 	before, after := strings.Split(string(data), "\n"), strings.Split(string(out), "\n")
 	if len(before) != len(after) {
 		t.Fatalf("%d lines, then %d", len(before), len(after))
 	}
-	lab := slices.Index(before, "lab:")
 	for i := range before {
-		if before[i] != after[i] && (i > lab || !strings.Contains(after[i], "9.9") && !strings.Contains(after[i], digest) && !strings.Contains(after[i], "-new")) {
+		if before[i] != after[i] && !strings.Contains(after[i], "9.9") && !strings.Contains(after[i], digest) && !strings.Contains(after[i], "-new") {
 			t.Errorf("line %d changed to %q", i+1, after[i])
 		}
 	}

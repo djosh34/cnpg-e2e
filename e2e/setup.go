@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/djosh34/cnpg-e2e/e2e/fill"
-	"github.com/djosh34/cnpg-e2e/e2e/versions"
+	"cnpg-e2e/e2e/fill"
+	"cnpg-e2e/e2e/versions"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -25,7 +26,7 @@ func (s *scenario) emptyMachines(vms bool) error {
 		s.cache = "not used: starts from empty VMs"
 	}
 	var err error
-	s.lab, err = startLab(s.ctx, s.m, vms, nil)
+	s.lab, err = startLab(s.ctx, s.m, s.fill, vms, nil)
 	return err
 }
 
@@ -44,7 +45,7 @@ func (s *scenario) runningCluster() error {
 		s.cache = "not used: " + oneLine(err.Error())
 		logf("the cache is %s", s.cache)
 		s.up = false
-		if s.lab, err = startLab(s.ctx, s.m, false, nil); err != nil {
+		if s.lab, err = startLab(s.ctx, s.m, s.fill, false, nil); err != nil {
 			return err
 		}
 		if err := s.installSettled(); err != nil {
@@ -67,12 +68,12 @@ func (s *scenario) fromCache() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	c, err := pull(ctx, commit)
+	c, err := pull(ctx, s.m.Lab.Cache, commit)
 	if err != nil {
 		return "", err
 	}
 	logf("starting from the cache of %s", commit)
-	if s.lab, err = startLab(ctx, s.m, false, c); err != nil {
+	if s.lab, err = startLab(ctx, s.m, s.fill, false, c); err != nil {
 		return "", err
 	}
 	if err := s.lab.writeKubeconfig(ctx); err != nil {
@@ -105,7 +106,7 @@ func (s *scenario) fromCache() (string, error) {
 // rolling its instances.
 func (s *scenario) installSettled() error {
 	ctx := s.ctx
-	if err := s.install(ctx, s.data); err != nil {
+	if err := s.install(ctx, s.fill); err != nil {
 		return err
 	}
 	logf("waiting for the versions file, a healthy cluster, its backup and the metrics of every source")
@@ -123,11 +124,11 @@ func (s *scenario) installSettled() error {
 	})
 }
 
-// install fills the registry and files/ from the versions file data, then
-// runs install.yml.
-func (s *scenario) install(ctx context.Context, data []byte) error {
-	logf("fill")
-	if err := fill.Run(ctx, data, registryAddr, true); err != nil {
+// install pushes the archive into the lab's registry and files/, then runs
+// install.yml.
+func (s *scenario) install(ctx context.Context, archive string) error {
+	logf("fill push %s", archive)
+	if err := fill.Push(ctx, archive, registryAddr, true); err != nil {
 		return err
 	}
 	logf("install.yml")
@@ -150,42 +151,67 @@ func (s *scenario) install(ctx context.Context, data []byte) error {
 
 // installed: "the versions file is installed".
 func installed(ctx context.Context, s *scenario, _ args) error {
-	err := s.install(ctx, s.data)
+	err := s.install(ctx, s.fill)
 	if s.before != nil && slices.Equal(s.before.Pinned, s.m.Pinned) {
 		s.detail = "no image pin changed; " + s.detail
 	}
 	return err
 }
 
-// mainInstalled: "main's versions file is installed", with the k3s release
-// before the run's, as A of the upgrade.
+// mainInstalled: "main's versions file is installed": the -baseline
+// archive, as A of the upgrade.
 func mainInstalled(ctx context.Context, s *scenario, _ args) error {
-	main, err := command(ctx, "git", "show", "origin/main:"+versions.File)
+	data, err := fill.Versions(s.baseline)
+	if err != nil {
+		return fmt.Errorf("the -baseline archive: %w", err)
+	}
+	if s.before, err = versions.Parse(data); err != nil {
+		return fmt.Errorf("the versions file of %s: %w", s.baseline, err)
+	}
+	return s.install(ctx, s.baseline)
+}
+
+// printBaseline prints the versions file of A of the upgrade: main's, from
+// file, with k3s.previous of the run's as its k3s, the minor before the
+// run's. The run's is the one in archive, or versions/versions.yaml
+// without one.
+func printBaseline(file, archive string) error {
+	main, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var run []byte
+	if archive != "" {
+		run, err = fill.Versions(archive)
+	} else {
+		run, err = os.ReadFile(versions.File)
+	}
 	if err != nil {
 		return err
 	}
 	var a, b map[string]any
-	if err := errors.Join(yaml.Unmarshal([]byte(main), &a), yaml.Unmarshal(s.data, &b)); err != nil {
+	if err := errors.Join(yaml.Unmarshal(main, &a), yaml.Unmarshal(run, &b)); err != nil {
 		return err
 	}
 	k3s, ok := b["k3s"].(map[string]any)
 	previous, ok2 := k3s["previous"].(map[string]any)
 	if !ok || !ok2 || a == nil {
-		return fmt.Errorf("no k3s.previous in %s, or no main's", versions.File)
+		return fmt.Errorf("no k3s.previous in the run's versions file, or nothing in %s", file)
 	}
 	for k, v := range previous {
 		k3s[k] = v
 	}
 	delete(k3s, "previous")
 	a["k3s"] = k3s
-	data, err := yaml.Marshal(a)
+	out, err := yaml.Marshal(a)
 	if err != nil {
 		return err
 	}
-	if s.before, err = versions.Parse(data); err != nil {
-		return fmt.Errorf("main's versions file: %w", err)
+	if _, err := versions.Parse(out); err != nil {
+		return fmt.Errorf("the baseline of %s: %w", file, err)
 	}
-	return s.install(ctx, data)
+	say(os.Stdout, "%s", out)
+	return nil
 }
 
 // A host's line of the play recap of ansible-playbook.

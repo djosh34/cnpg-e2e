@@ -1,9 +1,13 @@
-# Every version the cluster runs, and under lab: what the e2e lab runs.
-# Every chart and cluster image is a package of ghcr.io/djosh34/cnpg-e2e: a
-# copy of a Docker Hardened Image or chart, or of the upstream barman-cloud
-# chart, which DHI does not have. Images are pinned by the digest of their
-# linux/amd64 image. cmd/mirror copies them by these tags and writes the
-# digests; the nightly moves each tag to the newest of its kind.
+# Every source the install and the e2e use, and nothing else names one.
+# Under lab: what only the e2e lab runs.
+#
+# Every image is registry, repository, tag and digest, and every chart
+# registry, repository and tag. The cluster's images and charts are Docker
+# Hardened Images and charts, and the upstream barman-cloud chart, which DHI
+# does not have. Images are pinned by the digest of their linux/amd64 image.
+# cmd/update writes the digests of the cluster's images; with -latest, as
+# the nightly runs it, it first moves the tag of each image and chart to the
+# newest of its kind.
 
 k3s:
   version: "v1.37.2+k3s1"
@@ -64,127 +68,180 @@ nodeTools:
     url: https://github.com/helmfile/helmfile/releases/download/v1.8.4/helmfile_1.8.4_linux_amd64.tar.gz
     sha256: 1f19ced8adb0cdf2350e94ca598cf64e390d8c21d0d9b4bdc1c9f246d4591c9d
 
-# The upstream charts, by version. Each is the dependency of its wrapper,
-# helm/charts/cnpg-<key>.
+# The upstream charts. Each is the dependency of its wrapper,
+# helm/charts/cnpg-<key>, which fill writes into the wrapper's Chart.yaml:
+# the chart's name is the last part of its repository.
 charts:
   cert-manager:
-    name: cert-manager-chart
-    repository: oci://ghcr.io/djosh34/cnpg-e2e
-    version: "1.21.3"
-  cloudnative-pg:
-    name: cloudnative-pg-chart
-    repository: oci://ghcr.io/djosh34/cnpg-e2e
-    version: "0.29.2"
-  opentelemetry-collector:
-    name: opentelemetry-collector-chart
-    repository: oci://ghcr.io/djosh34/cnpg-e2e
-    version: "0.182.0"
-  plugin-barman-cloud:
-    name: plugin-barman-cloud
-    repository: oci://ghcr.io/djosh34/cnpg-e2e
-    version: "0.9.0"
-
-# The registry of every node, and the pause image of the prepull.
-registry:
-  image: ghcr.io/djosh34/cnpg-e2e/distribution-registry:3.1.2@sha256:d16cd3bc16dfc572557f777846238fe8345d673cfc7893dedfc16b8f3a56ce27
-prepull:
-  image: ghcr.io/djosh34/cnpg-e2e/kubernetes-pause:3.10.2@sha256:49ef087f915d69f1b84b360e4449519fe09bb6790078855231ffc0083d377a4b
-
-# The instance image. It names postgres 70.
-postgresql:
-  imageName: ghcr.io/djosh34/cnpg-e2e/postgres:18.7-debian13@sha256:d5cd060c106966f69554ed8fd97c016fdf6a28b168c6bf91cba108a8b90866f0
-  postgresUID: 70
-  postgresGID: 70
-
-# The image values of the upstream charts, each in its chart's own form.
-# The DHI charts default to dhi.io, so each block with registry sets it.
-cert-manager:
-  image:
-    registry: ghcr.io
-    repository: djosh34/cnpg-e2e/cert-manager-controller
+    registry: dhi.io
+    repository: cert-manager-chart
     tag: "1.21.3"
-    digest: sha256:e7fe770cff03b172ac89056d12de02f0992cf47e0ac3bf366b82545f4586f68d
-  webhook:
-    image:
-      registry: ghcr.io
-      repository: djosh34/cnpg-e2e/cert-manager-webhook
-      tag: "1.21.3"
-      digest: sha256:bbb79b638c599219a36b64cdb820d52aae4783c58358a5c46f87497b5b6cef0b
-  cainjector:
-    image:
-      registry: ghcr.io
-      repository: djosh34/cnpg-e2e/cert-manager-cainjector
-      tag: "1.21.3"
-      digest: sha256:1ddf0741294b5a60e948ce72970c7fb2d46354bb864b3227a67f2258ee0cf472
-  acmesolver:
-    image:
-      registry: ghcr.io
-      repository: djosh34/cnpg-e2e/cert-manager-acmesolver
-      tag: "1.21.3"
-      digest: sha256:79a7db2a29a5d3164ba05a6b6b1d4d07fe24c7c6cb72c275c368546ce1388dbb
-  startupapicheck:
-    image:
-      registry: ghcr.io
-      repository: djosh34/cnpg-e2e/cert-manager-startupapicheck
-      tag: "1.21.3"
-      digest: sha256:89e43fa48337974191e034b714fc362958ed4fb1954f257bbb58eb1c01191667
-
-# The chart has no digest field, so the digest is in the tag.
-cloudnative-pg:
-  image:
-    repository: ghcr.io/djosh34/cnpg-e2e/cloudnative-pg
-    tag: "1.30.2@sha256:e72cfbb0bf5701f76f11e6eae589a507fd366264b22bd8a33f4a509e113a2539"
-
-plugin-barman-cloud:
-  image:
+  cloudnative-pg:
+    registry: dhi.io
+    repository: cloudnative-pg-chart
+    tag: "0.29.2"
+  opentelemetry-collector:
+    registry: dhi.io
+    repository: opentelemetry-collector-chart
+    tag: "0.183.2"
+  plugin-barman-cloud:
     registry: ghcr.io
-    repository: djosh34/cnpg-e2e/cloudnative-pg-plugin-barman-cloud
-    tag: "0.16.0@sha256:bd807ae38ba6077991aa58bf20c64d5bb75314fef62b2b0614a2ce3d071f8c99"
-  sidecarImage:
-    registry: ghcr.io
-    repository: djosh34/cnpg-e2e/cloudnative-pg-plugin-barman-cloud-sidecar
-    tag: "0.16.0@sha256:5b5bfe8f41215b85840727f6020b58aba650b3c8d8fcb28141814b53b7c1da99"
+    repository: cloudnative-pg/charts/plugin-barman-cloud
+    tag: "0.9.0"
 
-# The collectors otel-agent and otel-cluster, on DHI's contrib build, which
-# has no otelcol-k8s: an empty command.name runs the image's own entrypoint.
-agent:
-  command:
-    name: ""
-  image:
-    repository: ghcr.io/djosh34/cnpg-e2e/opentelemetry-collector
-    tag: "0.165.0-contrib"
-    digest: sha256:c83caf23643786d88605167e77cdb95bc97c7a2eb213fe6c884927026afae5d0
-cluster:
-  command:
-    name: ""
-  image:
-    repository: ghcr.io/djosh34/cnpg-e2e/opentelemetry-collector
-    tag: "0.165.0-contrib"
-    digest: sha256:c83caf23643786d88605167e77cdb95bc97c7a2eb213fe6c884927026afae5d0
+# The images of the cluster. helm/helmfile.yaml.gotmpl gives each chart its
+# images from here, and the prepull puts all of them on every node.
+images:
+  # The registry of every node.
+  registry:
+    registry: dhi.io
+    repository: distribution-registry
+    tag: "3.1.2"
+    digest: sha256:d16cd3bc16dfc572557f777846238fe8345d673cfc7893dedfc16b8f3a56ce27
+  # The container of the prepull.
+  pause:
+    registry: dhi.io
+    repository: kubernetes-pause
+    tag: "3.10.2"
+    digest: sha256:04c5b349d893dbd8db3ff3d58d10fd7e125f138dad43be5594b523a284646c83
+  # The instances. The image names postgres 70: see postgresql below.
+  postgres:
+    registry: dhi.io
+    repository: postgres
+    tag: "18.7-debian13"
+    digest: sha256:5e1bd2a813401fcd8ba10d23211b41a93194780173933e955ce2838bcc7554a2
+  cert-manager-controller:
+    registry: dhi.io
+    repository: cert-manager-controller
+    tag: "1.21.3"
+    digest: sha256:8cd8e9d53207ca0360676f52aafbaa8a2954561de550694d3d928f888b4635a0
+  cert-manager-webhook:
+    registry: dhi.io
+    repository: cert-manager-webhook
+    tag: "1.21.3"
+    digest: sha256:c8d70024271b20c25130ab8f19d1913871f89f35d7b30f299696a96ceb25303e
+  cert-manager-cainjector:
+    registry: dhi.io
+    repository: cert-manager-cainjector
+    tag: "1.21.3"
+    digest: sha256:b1a6c1d5328e756e17073f77cd90d7b96a60d131f2f1d32c6175c0d5ee2b8902
+  cert-manager-acmesolver:
+    registry: dhi.io
+    repository: cert-manager-acmesolver
+    tag: "1.21.3"
+    digest: sha256:f956543dbe5e78dda2af20c1280ee2ae9642ffab47e229fd9b2ae8661f273150
+  cert-manager-startupapicheck:
+    registry: dhi.io
+    repository: cert-manager-startupapicheck
+    tag: "1.21.3"
+    digest: sha256:254d85bec5fa42e6a098347986da5258422e21649e7fddb3f4a6b6043bc992db
+  cloudnative-pg:
+    registry: dhi.io
+    repository: cloudnative-pg
+    tag: "1.30.2"
+    digest: sha256:debdf03e7360d86ed5d11f7d697289d583e9948ab2c3a75df8f5839b5748d6f9
+  plugin-barman-cloud:
+    registry: dhi.io
+    repository: cloudnative-pg-plugin-barman-cloud
+    tag: "0.16.0"
+    digest: sha256:bd807ae38ba6077991aa58bf20c64d5bb75314fef62b2b0614a2ce3d071f8c99
+  plugin-barman-cloud-sidecar:
+    registry: dhi.io
+    repository: cloudnative-pg-plugin-barman-cloud-sidecar
+    tag: "0.16.0"
+    digest: sha256:aeb84473c09f4c958b46c5e14edb3d5f72a0ce19e0becd2b57cc5c18f2f776c7
+  # The collectors otel-agent and otel-cluster: DHI's contrib build.
+  opentelemetry-collector:
+    registry: dhi.io
+    repository: opentelemetry-collector
+    tag: "0.166.0-contrib"
+    digest: sha256:ab5af772464bd29a85d5515fe0ad3594b3b22288070048b4aee3c0755e90b82f
 
-# The e2e lab. Fill, the prepull and the mirror skip it.
+# What the images above need of their charts. DHI's postgres names postgres
+# 70. DHI's contrib collector has no otelcol-k8s: an empty command runs the
+# image's own entrypoint.
+postgresql:
+  uid: 70
+  gid: 70
+opentelemetry-collector:
+  command: ""
+
+# The e2e lab. Fill, the prepull and cmd/update skip it.
 lab:
+  # Where the e2e keeps its cache of a running cluster:
+  # <registry>/<repository>/cache-<container>:<commit>. Without it no run
+  # starts from a cache, and -push fails.
+  cache:
+    registry: ghcr.io
+    repository: djosh34/cnpg-e2e
   # The bases of the images in images/.
-  node: quay.io/rockylinux/rockylinux:9.9@sha256:7b2eba7b6bf1c5c93f343c5f03a582e4e32ffd7c19187010c6aa2a848bce295a
-  controller: python:3.14.10-slim-trixie@sha256:ac25e5afbfdb4a94ff99cc24b0345719210133144481480bcba6085efa36a341
+  node:
+    registry: quay.io
+    repository: rockylinux/rockylinux
+    tag: "9.9"
+    digest: sha256:7b2eba7b6bf1c5c93f343c5f03a582e4e32ffd7c19187010c6aa2a848bce295a
+  controller:
+    registry: docker.io
+    repository: library/python
+    tag: "3.14.10-slim-trixie"
+    digest: sha256:ac25e5afbfdb4a94ff99cc24b0345719210133144481480bcba6085efa36a341
   ansible-core: "2.22.0"
-  vm: debian:trixie-20261104-slim@sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392
+  vm:
+    registry: docker.io
+    repository: library/debian
+    tag: "trixie-20261104-slim"
+    digest: sha256:7378260c0a098d27ac206225db5e7d92b8c7c84ea7afccc86eeb513756bbd392
   vm-disk:
     url: https://dl.rockylinux.org/pub/rocky/9.9/images/x86_64/Rocky-9-GenericCloud-Base-9.9-20261112.0.x86_64.qcow2
     sha256: 4f88f4209de50813d8054ab97309e7169a580206a0c4ea04f375d36c4846d50e
   # The services outside k3s.
-  dns: coredns/coredns:1.15.0@sha256:3429e3bbffb1e839470c4a3541d4d78aca84a1394c75a539d0200c58c63196ac
-  acme: openbao/openbao:2.7.2@sha256:a78eb12a9fc7a3ebb4bec1724e2bdd6a28e33394820641d061166919a3f1866b
-  s3: ghcr.io/versity/versitygw:v1.10.0@sha256:2df780de109d16491cb99c25f4c0bc9085b286e77b5b47b56121b340094e70bb
-  otel: otel/opentelemetry-collector-contrib:0.163.2@sha256:989669581ee1f89184f3fd9dd5adfc6615ed6c9692c026aaea89e07a20dfb177
-  prometheus: prom/prometheus:v3.7.3@sha256:6573196e5dbe834779ac4d34cb053113cc502a69e9e20ba3be96d37f33e81545
-  alertmanager: prom/alertmanager:v0.34.1@sha256:84967b9b7ba45e38a9278d3e594305f43d4993c310df3905b51138b816c365f3
-  grafana: grafana/grafana:12.4.12@sha256:a3b504df900c24db125e5ec0646f3ac3428db38161302d69f05d0db70a330a90
+  dns:
+    registry: docker.io
+    repository: coredns/coredns
+    tag: "1.15.0"
+    digest: sha256:3429e3bbffb1e839470c4a3541d4d78aca84a1394c75a539d0200c58c63196ac
+  acme:
+    registry: docker.io
+    repository: openbao/openbao
+    tag: "2.7.2"
+    digest: sha256:a78eb12a9fc7a3ebb4bec1724e2bdd6a28e33394820641d061166919a3f1866b
+  s3:
+    registry: ghcr.io
+    repository: versity/versitygw
+    tag: "v1.10.0"
+    digest: sha256:2df780de109d16491cb99c25f4c0bc9085b286e77b5b47b56121b340094e70bb
+  otel:
+    registry: docker.io
+    repository: otel/opentelemetry-collector-contrib
+    tag: "0.163.2"
+    digest: sha256:989669581ee1f89184f3fd9dd5adfc6615ed6c9692c026aaea89e07a20dfb177
+  prometheus:
+    registry: docker.io
+    repository: prom/prometheus
+    tag: "v3.7.3"
+    digest: sha256:6573196e5dbe834779ac4d34cb053113cc502a69e9e20ba3be96d37f33e81545
+  alertmanager:
+    registry: docker.io
+    repository: prom/alertmanager
+    tag: "v0.34.1"
+    digest: sha256:84967b9b7ba45e38a9278d3e594305f43d4993c310df3905b51138b816c365f3
+  grafana:
+    registry: docker.io
+    repository: grafana/grafana
+    tag: "12.4.12"
+    digest: sha256:a3b504df900c24db125e5ec0646f3ac3428db38161302d69f05d0db70a330a90
+  # Testcontainers' Ryuk, which removes the lab's containers when the run
+  # ends. Its tag is the one testcontainers-go of go.mod starts.
+  ryuk:
+    registry: docker.io
+    repository: testcontainers/ryuk
+    tag: "0.14.0"
+    digest: sha256:f0456560ea5b4acdbed0da0efc33b5f9dd6bc1e59f2337106826dcb5b0b0e981
   # The tools the e2e runs against the cluster: kubectl of k3s's
   # Kubernetes and kubectl-cnpg of the operator.
   kubectl:
-    version: "v1.37.2"
+    url: https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl
     sha256: c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4
   kubectl-cnpg:
-    version: "1.30.2"
+    url: https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.2/kubectl-cnpg_1.30.2_linux_x86_64.tar.gz
     sha256: a926584a2506f2beff624af03d22eb742d6227e259e364e603ea2f88a791a507

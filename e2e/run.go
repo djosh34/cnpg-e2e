@@ -11,25 +11,35 @@ import (
 	"strings"
 	"time"
 
+	"cnpg-e2e/e2e/fill"
+	"cnpg-e2e/e2e/versions"
 	"github.com/cucumber/godog"
-	"github.com/djosh34/cnpg-e2e/e2e/versions"
 	"go.yaml.in/yaml/v3"
 )
 
-// runScenario runs the scenario tagged @name, then always.feature once the
-// cluster and the client are up, also after a failed line. With push it
-// then saves the cluster as the cache.
-func runScenario(ctx context.Context, name string, push bool) error {
-	data, err := os.ReadFile(versions.File)
+// runScenario runs the scenario tagged @name on the versions file of the
+// -fill archive, then always.feature once the cluster and the client are
+// up, also after a failed line. With -push it then saves the cluster as the
+// cache.
+func runScenario(ctx context.Context, name string, o options) error {
+	data, err := fill.Versions(o.fill)
 	if err != nil {
-		return err
+		return fmt.Errorf("the -fill archive: %w; make one with go run ./cmd/fill fetch", err)
 	}
 	m, err := versions.Parse(data)
 	if err != nil {
-		return err
+		return fmt.Errorf("the versions file of %s: %w", o.fill, err)
 	}
 	if err := m.Lab.Check(); err != nil {
-		return err
+		return fmt.Errorf("the versions file of %s: %w", o.fill, err)
+	}
+	if o.push {
+		if m.Lab.Cache.Registry == "" || m.Lab.Cache.Repository == "" {
+			return fmt.Errorf("-push needs lab.cache with registry and repository in the versions file of %s", o.fill)
+		}
+		if _, err := mergeBase(ctx); err != nil {
+			return fmt.Errorf("-push saves the cache of the merge base with origin/main, which needs git: %w", err)
+		}
 	}
 	res := &results{dir: filepath.Join("results", name)}
 	if err := os.MkdirAll(res.dir, 0o755); err != nil {
@@ -38,11 +48,21 @@ func runScenario(ctx context.Context, name string, push bool) error {
 	if err := res.write("versions.yaml", string(data)); err != nil {
 		return err
 	}
+	if upgrade, err := installsMain(name); err != nil || upgrade && o.baseline == "" {
+		if err == nil {
+			err = fmt.Errorf("the upgrade needs -baseline <archive>: go run ./e2e -fill %s baseline <main's versions file> prints its versions file, and go run ./cmd/fill fetch -versions <that file> -o <archive> makes it", "'"+strings.ReplaceAll(o.fill, "'", `'\''`)+"'")
+		}
+		out, yamlErr := yaml.Marshal(outcome{Name: name, Result: "failed", Error: err.Error(), Cache: "not used"})
+		return errors.Join(err, yamlErr, res.write("report.yaml", string(out)))
+	}
 	if err := installTools(ctx, m.Lab); err != nil {
 		return err
 	}
+	if err := useRyuk(ctx, m.Lab.Ryuk); err != nil {
+		return err
+	}
 	s := &scenario{
-		ctx: ctx, name: name, m: m, data: data, results: res, writes: true,
+		ctx: ctx, name: name, m: m, fill: o.fill, baseline: o.baseline, results: res, writes: true,
 		marks: map[string]time.Time{}, alerts: map[string]bool{}, switched: map[string]string{}, restarts: map[string]int{},
 	}
 	suite := godog.TestSuite{
@@ -64,14 +84,14 @@ func runScenario(ctx context.Context, name string, push bool) error {
 	if s.fault != nil {
 		s.failure = errors.Join(s.failure, fmt.Errorf("keeping the run's files: %w", s.fault))
 	}
-	if s.failure == nil && push {
+	if s.failure == nil && o.push {
 		s.failure = s.save(ctx)
 	}
-	o := outcome{Name: name, Result: "passed", Cache: s.cache}
+	result := outcome{Name: name, Result: "passed", Cache: s.cache}
 	if s.failure != nil {
-		o.Result, o.Error = "failed", s.failure.Error()
+		result.Result, result.Error = "failed", s.failure.Error()
 	}
-	out, err := yaml.Marshal(o)
+	out, err := yaml.Marshal(result)
 	if err := errors.Join(err, res.write("report.yaml", string(out))); err != nil {
 		return errors.Join(err, s.failure)
 	}

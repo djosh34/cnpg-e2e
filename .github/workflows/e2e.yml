@@ -1,11 +1,14 @@
 name: e2e
 
-# Every scenario in its own job, on pull requests, nightly and by hand. A
-# push to main saves the cache of its commit. The nightly first copies the
-# newest images and charts with cmd/mirror -latest, runs every scenario on
-# that versions file, and releases it with report.yaml.
+# Every scenario in its own job, nightly and by hand. A push to main saves
+# the cache of its commit. The nightly first moves the images and charts to
+# their newest tags with cmd/update -latest, runs every scenario on that
+# versions file, and releases it with report.yaml.
+#
+# Only fetch and update read from the sources, so only they log in to
+# dhi.io. The scenario jobs install from the archives fetch makes, and log
+# in to nothing.
 on:
-  pull_request:
   push:
     branches: [main]
   schedule:
@@ -26,37 +29,7 @@ run-name: ${{ (github.event_name == 'schedule' || inputs.nightly) && 'nightly' |
 permissions:
   contents: read
 
-concurrency:
-  group: e2e-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
-
 jobs:
-  cache:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 100
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-      - env:
-          TOKEN: ${{ github.token }}
-        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
-      - run: go run ./e2e -push install
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: install
-          path: results/
-          if-no-files-found: error
-
   plan:
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04
@@ -77,12 +50,9 @@ jobs:
           scenarios=$(go run ./e2e list $SCENARIOS)
           echo "scenarios=$scenarios" >>"$GITHUB_OUTPUT"
 
-  mirror:
+  update:
     if: github.event_name == 'schedule' || inputs.nightly
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,23 +63,105 @@ jobs:
       - env:
           DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
           DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
-          TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          docker login dhi.io --username "$DHI_USERNAME" --password-stdin <<<"$DHI_TOKEN"
-          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
-          go run ./cmd/mirror -latest
+        run: docker login dhi.io --username "$DHI_USERNAME" --password-stdin <<<"$DHI_TOKEN"
+      - run: go run ./cmd/update -latest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: versions
           path: versions/versions.yaml
           if-no-files-found: error
 
+  # The archive every scenario installs, from the run's versions file,
+  # and when an upgrade runs, the archive it installs first: main's
+  # versions file with the run's k3s.previous. A failed baseline fails only
+  # the upgrades.
+  fetch:
+    needs: [plan, update]
+    # Also when plan or update was skipped.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    outputs:
+      baseline: ${{ steps.baseline-upload.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # For main's versions file.
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - if: needs.update.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: versions
+          path: versions
+      - env:
+          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
+          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+        run: docker login dhi.io --username "$DHI_USERNAME" --password-stdin <<<"$DHI_TOKEN"
+      - run: go run ./cmd/fill fetch -o fill.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fill
+          path: fill.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - id: baseline
+        if: contains(needs.plan.outputs.scenarios, '"upgrade')
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          git show origin/main:versions/versions.yaml >"$RUNNER_TEMP/main.yaml"
+          go run ./e2e -fill fill.tar baseline "$RUNNER_TEMP/main.yaml" >"$RUNNER_TEMP/baseline.yaml"
+          go run ./cmd/fill fetch -versions "$RUNNER_TEMP/baseline.yaml" -o baseline.tar
+      - id: baseline-upload
+        if: steps.baseline.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: baseline
+          path: baseline.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  cache:
+    needs: [fetch]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # For the merge base with main, the commit of the cache.
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fill
+      - env:
+          TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+      - run: go run ./e2e -fill fill.tar -push install
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: result-install
+          path: results/
+          if-no-files-found: error
+
   scenario:
     name: ${{ matrix.scenario }}
-    needs: [plan, mirror]
-    # Also when mirror was skipped, outside the nightly.
-    if: ${{ !failure() && !cancelled() && needs.plan.result == 'success' }}
+    needs: [plan, fetch]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.fetch.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -120,30 +172,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # For the merge base with main and main's versions file.
+          # For the merge base with main, the commit of the cache.
           fetch-depth: 0
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - if: needs.mirror.result == 'success'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fill
+      - if: needs.fetch.outputs.baseline == 'success' && startsWith(matrix.scenario, 'upgrade')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: versions
-          path: versions
+          name: baseline
       - env:
           SCENARIO: ${{ matrix.scenario }}
-        run: go run ./e2e "$SCENARIO"
+        run: |
+          set -euo pipefail
+          args=(-fill fill.tar)
+          if [ -f baseline.tar ]; then args+=(-baseline baseline.tar); fi
+          go run ./e2e "${args[@]}" "$SCENARIO"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: ${{ matrix.scenario }}
+          name: result-${{ matrix.scenario }}
           path: results/
           if-no-files-found: error
 
   # Also when scenarios failed.
   release:
-    needs: [mirror, scenario]
-    if: ${{ !cancelled() && needs.mirror.result == 'success' }}
+    needs: [update, scenario]
+    if: ${{ !cancelled() && needs.update.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -156,8 +214,13 @@ jobs:
           go-version-file: go.mod
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: result-*
           path: results
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: versions
+          path: results
       - env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

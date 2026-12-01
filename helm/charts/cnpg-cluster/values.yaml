@@ -2,14 +2,14 @@
 # replication and databases come from values/cluster.yaml. The values below are
 # examples.
 
-# The instance image, by tag and digest: postgresql.imageName of the
-# versions file.
+# The instance image, by tag and digest: images.postgres of the versions
+# file.
 postgresql:
   imageName: ""
 
 cluster:
-  # The uid and gid the image names postgres, from postgresql.postgresUID
-  # and postgresGID of the versions file. CNPG writes
+  # The uid and gid the image names postgres, from postgresql.uid and gid
+  # of the versions file. CNPG writes
   # the name of its uid into pg_ident. Set them when the cluster is created.
   postgresUID: 999
   postgresGID: 999

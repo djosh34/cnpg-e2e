@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/djosh34/cnpg-e2e/e2e/versions"
+	"cnpg-e2e/e2e/versions"
 )
 
 // The cache is a running cluster that install saved on a commit of main:
@@ -26,8 +26,10 @@ import (
 // cachedNames are the containers the cache holds.
 var cachedNames = []string{"s3", "acme", "k3s-1", "k3s-2", "k3s-3"}
 
-func cacheRef(name, commit string) string {
-	return versions.Packages + "/cache-" + name + ":" + commit
+// cacheRef is the image of the container name in the cache of commit,
+// under lab.cache of the versions file.
+func cacheRef(cache versions.Image, name, commit string) string {
+	return cache.Name() + "/cache-" + name + ":" + commit
 }
 
 // The file in the CA container with what a restored lab needs besides the
@@ -55,11 +57,15 @@ func mergeBase(ctx context.Context) (string, error) {
 	return command(ctx, "git", "merge-base", "HEAD", "origin/main")
 }
 
-// pull pulls the cache of commit and reads what it saved.
-func pull(ctx context.Context, commit string) (*cached, error) {
+// pull pulls the cache of commit from where lab.cache of the versions file
+// keeps it, and reads what it saved.
+func pull(ctx context.Context, cache versions.Image, commit string) (*cached, error) {
+	if cache.Registry == "" || cache.Repository == "" {
+		return nil, errors.New("no lab.cache with registry and repository in the versions file")
+	}
 	c := &cached{images: map[string]string{}}
 	for _, name := range cachedNames {
-		c.images[name] = cacheRef(name, commit)
+		c.images[name] = cacheRef(cache, name, commit)
 		if _, err := command(ctx, "docker", "pull", "--quiet", c.images[name]); err != nil {
 			return nil, err
 		}
@@ -114,7 +120,7 @@ func (s *scenario) save(ctx context.Context) error {
 		}
 		// docker commit copies the container's labels, and Ryuk removes
 		// what has the run's session.
-		image := cacheRef(name, commit)
+		image := cacheRef(s.m.Lab.Cache, name, commit)
 		if _, err := command(ctx, "docker", "commit", "--change", "LABEL org.testcontainers.sessionId=", name, image); err != nil {
 			return err
 		}
