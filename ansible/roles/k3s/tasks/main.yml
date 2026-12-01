@@ -95,13 +95,9 @@
   register: k3s_config
   no_log: true
 
-- name: Write registries.yaml, which sends every pull from ghcr.io to the registry on this node
+- name: Copy registries.yaml, which sends every pull to the registry on this node
   ansible.builtin.copy:
-    content: |
-      mirrors:
-        ghcr.io:
-          endpoint:
-            - http://{{ ansible_default_ipv4.address }}:5000
+    src: "{{ playbook_dir }}/k3s/registries.yaml"
     dest: /etc/rancher/k3s/registries.yaml
     mode: "0644"
   register: k3s_registries

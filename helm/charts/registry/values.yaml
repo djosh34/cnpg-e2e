@@ -1,4 +1,4 @@
-# Distribution v3, by tag and digest: registry.image of the versions file.
+# Distribution v3, by tag and digest: images.registry of the versions file.
 # A new node has it before any registry runs: Ansible puts its archive into
 # the k3s images directory, which k3s imports.
 image: ""

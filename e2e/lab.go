@@ -16,7 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/djosh34/cnpg-e2e/e2e/versions"
+	"cnpg-e2e/e2e/fill"
+	"cnpg-e2e/e2e/versions"
 	moby "github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	mobynet "github.com/moby/moby/api/types/network"
@@ -83,10 +84,11 @@ type lab struct {
 }
 
 // startLab starts the lab and checks that nothing in it reaches the
-// internet. With from, the store, the CA and the nodes start from the
+// internet. The writable registry runs the image of the archive's
+// registry.tar. With from, the store, the CA and the nodes start from the
 // images of a saved cluster, with what it saved. A lab that fails to start
 // is removed.
-func startLab(ctx context.Context, m *versions.Manifest, vms bool, from *cached) (_ *lab, err error) {
+func startLab(ctx context.Context, m *versions.Manifest, archive string, vms bool, from *cached) (_ *lab, err error) {
 	l := &lab{vms: vms, containers: map[string]*testcontainers.DockerContainer{}, started: time.Now()}
 	defer func() {
 		if err != nil {
@@ -95,19 +97,19 @@ func startLab(ctx context.Context, m *versions.Manifest, vms bool, from *cached)
 	}()
 	lab := m.Lab
 	images := map[string]string{
-		"dns": lab.DNS, "acme": lab.ACME, "s3": lab.S3, "otel": lab.OTel,
-		"prometheus": lab.Prometheus, "alertmanager": lab.Alertmanager, "grafana": lab.Grafana,
+		"dns": lab.DNS.Ref(), "acme": lab.ACME.Ref(), "s3": lab.S3.Ref(), "otel": lab.OTel.Ref(),
+		"prometheus": lab.Prometheus.Ref(), "alertmanager": lab.Alertmanager.Ref(), "grafana": lab.Grafana.Ref(),
 	}
 	logf("building the images of the controller and the nodes")
-	if images["controller"], err = build(ctx, "controller", "BASE="+lab.Controller, "ANSIBLE_CORE="+lab.AnsibleCore); err != nil {
+	if images["controller"], err = build(ctx, "controller", "BASE="+lab.Controller.Ref(), "ANSIBLE_CORE="+lab.AnsibleCore); err != nil {
 		return nil, err
 	}
 	node := ""
 	switch {
 	case vms:
-		node, err = build(ctx, "vm", "BASE="+lab.VM, "DISK_URL="+lab.VMDisk.URL, "DISK_SHA256="+lab.VMDisk.SHA256)
+		node, err = build(ctx, "vm", "BASE="+lab.VM.Ref(), "DISK_URL="+lab.VMDisk.URL, "DISK_SHA256="+lab.VMDisk.SHA256)
 	case from == nil:
-		node, err = build(ctx, "node", "BASE="+lab.Node)
+		node, err = build(ctx, "node", "BASE="+lab.Node.Ref())
 	}
 	if err != nil {
 		return nil, err
@@ -152,7 +154,7 @@ func startLab(ctx context.Context, m *versions.Manifest, vms bool, from *cached)
 	if err := l.runStore(ctx, images["s3"], from != nil); err != nil {
 		return nil, err
 	}
-	if err := l.runRegistry(ctx, m.Registry.Image); err != nil {
+	if err := l.runRegistry(ctx, archive); err != nil {
 		return nil, err
 	}
 	if l.env == nil {
@@ -207,6 +209,42 @@ func startLab(ctx context.Context, m *versions.Manifest, vms bool, from *cached)
 		return nil, err
 	}
 	return l, nil
+}
+
+// loadImage loads the image archive name of the fill archive into Docker
+// and returns the name docker load gives it.
+func loadImage(ctx context.Context, archive, name string) (_ string, err error) {
+	f, err := os.CreateTemp("", "image-*.tar")
+	if err != nil {
+		return "", err
+	}
+	defer func() { err = errors.Join(err, os.Remove(f.Name())) }()
+	err = fill.Extract(archive, name, f)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return "", err
+	}
+	out, err := command(ctx, "docker", "load", "--input", f.Name())
+	if err != nil {
+		return "", err
+	}
+	image, ok := strings.CutPrefix(strings.TrimSpace(out), "Loaded image: ")
+	if !ok {
+		return "", fmt.Errorf("docker load of %s: %s", name, out)
+	}
+	return image, nil
+}
+
+// useRyuk pulls the Ryuk of the versions file and tags it as the image
+// Testcontainers starts, its repository and tag on Docker Hub, such as
+// testcontainers/ryuk:0.14.0. Testcontainers then finds it and pulls
+// nothing.
+func useRyuk(ctx context.Context, ryuk versions.Image) error {
+	pinned := ryuk.Name() + "@" + ryuk.Digest
+	if _, err := command(ctx, "docker", "pull", "--quiet", pinned); err != nil {
+		return err
+	}
+	_, err := command(ctx, "docker", "tag", pinned, ryuk.Repository+":"+ryuk.Tag)
+	return err
 }
 
 // close removes the lab's containers and network, and stops the receiver.
@@ -540,9 +578,14 @@ http:
   secret: ` + registryHTTPSecret + `
 `
 
-// runRegistry starts the writable registry, on the image the nodes run.
-func (l *lab) runRegistry(ctx context.Context, image string) error {
-	_, err := l.run(ctx, labContainer{
+// runRegistry starts the writable registry, on the image the nodes run:
+// the archive's registry.tar, which docker load names by its tag.
+func (l *lab) runRegistry(ctx context.Context, archive string) error {
+	image, err := loadImage(ctx, archive, fill.Dir+"/registry.tar")
+	if err != nil {
+		return err
+	}
+	_, err = l.run(ctx, labContainer{
 		name: "registry", ip: registryIP, image: image,
 		files: map[string]string{"/etc/distribution/config.yml": registryConfig, "/etc/distribution/ca.crt": string(l.root.certPEM)},
 		opts:  []testcontainers.ContainerCustomizer{testcontainers.WithEnv(map[string]string{"SSL_CERT_FILE": "/etc/distribution/ca.crt"})},

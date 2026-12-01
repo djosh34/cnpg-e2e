@@ -1,0 +1,9 @@
+# Every pull of every node goes to the registry on the node itself, on the
+# hostPort of the registry chart: the nodes are airgapped. containerd asks
+# it for the path without the host, such as postgres@sha256:… for
+# dhi.io/postgres, where fill put the image. config.yaml tells k3s never to
+# try the image's own host.
+mirrors:
+  "*":
+    endpoint:
+      - http://127.0.0.1:5000

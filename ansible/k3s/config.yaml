@@ -8,3 +8,7 @@ secrets-encryption: true
 # kube-proxy cannot set nf_conntrack_max inside a container.
 kube-proxy-arg:
   - conntrack-max-per-core=0
+
+# Every pull goes to the registry on the node (registries.yaml), never to
+# the image's own host, which an airgapped node cannot reach.
+disable-default-registry-endpoint: true

@@ -1,4 +1,4 @@
-{{- $images := include "prepull.images" .Values.versions | fromYamlArray | uniq | sortAlpha }}
+{{- $images := .Values.images | uniq | sortAlpha }}
 # A pause container with every image as a volume on every node: the pod is
 # Ready on a node once the node has pulled all of them, and the kubelet
 # keeps an image that a running pod mounts. A new list starts the new pod

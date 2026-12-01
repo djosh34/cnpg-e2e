@@ -1,7 +1,14 @@
 // Package fill gets what an install needs from outside the airgap, for
-// production (cmd/fill) and the e2e alike: every file of the versions file
-// in files/, the dependencies of the wrapper charts, and every image in the
-// registry the nodes read. Ansible then only copies.
+// production (cmd/fill) and the e2e alike. Fetch, with internet, writes it
+// all into one archive; Push, next to the nodes, puts the archive's files/
+// where Ansible copies them from and its images into the registry the
+// nodes read. Ansible then only copies.
+//
+// The archive is a plain tar:
+//
+//	versions.yaml  the versions file it was fetched from, first
+//	files/         every download, helm.tar and registry.tar
+//	images/<hex>/  an OCI layout of each image of the cluster, by digest
 package fill
 
 import (
@@ -17,26 +24,41 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"os/exec"
+	"path"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/djosh34/cnpg-e2e/e2e/registry"
-	"github.com/djosh34/cnpg-e2e/e2e/versions"
+	"cnpg-e2e/e2e/registry"
+	"cnpg-e2e/e2e/versions"
 )
 
-// Dir is where fill puts the files, from the root of the checkout.
+// Dir is where Push puts the files, from the root of the checkout.
 const Dir = "files"
 
-// Run fills Dir and the registry at host from the versions file data.
-func Run(ctx context.Context, data []byte, host string, plainHTTP bool) error {
+// versionsName is the versions file in the archive.
+const versionsName = "versions.yaml"
+
+// Fetch writes the archive of the versions file data: it downloads every
+// file, builds the wrapper charts and copies every image of the cluster.
+// It is the only step that reads from the sources.
+func Fetch(ctx context.Context, data []byte, archive string) (err error) {
 	m, err := versions.Parse(data)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(Dir, 0o755); err != nil {
+	reg, ok := m.Images["registry"]
+	if !ok {
+		return errors.New("no images.registry in the versions file")
+	}
+	tmp, err := os.MkdirTemp("", "fill-")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(tmp)) }()
+	files := filepath.Join(tmp, Dir)
+	if err := os.MkdirAll(files, 0o755); err != nil {
 		return err
 	}
 	for _, f := range []struct {
@@ -54,42 +76,96 @@ func Run(ctx context.Context, data []byte, host string, plainHTTP bool) error {
 		{"helmfile.tar.gz", "nodeTools.helmfile", m.NodeTools["helmfile"]},
 	} {
 		if f.d.URL == "" || f.d.SHA256 == "" {
-			return fmt.Errorf("no %s with url and sha256 in %s", f.key, versions.File)
+			return fmt.Errorf("no %s with url and sha256 in the versions file", f.key)
 		}
-		if err := Download(ctx, f.d, filepath.Join(Dir, f.name)); err != nil {
+		if err := Download(ctx, f.d, filepath.Join(files, f.name)); err != nil {
 			return err
 		}
 	}
-	for _, name := range []string{"helm", "helm-diff", "helmfile"} {
-		archive := filepath.Join(Dir, name+".tar.gz")
-		if name == "helm-diff" {
-			archive = filepath.Join(Dir, name+".tgz")
-		}
-		if err := Untar(archive, filepath.Join(Dir, name)); err != nil {
+	for gz, dir := range map[string]string{"helm.tar.gz": "helm", "helm-diff.tgz": "helm-diff", "helmfile.tar.gz": "helmfile"} {
+		if err := Untar(filepath.Join(files, gz), filepath.Join(files, dir)); err != nil {
 			return err
 		}
 	}
-	for key, c := range m.Charts {
-		if err := wrapper(ctx, filepath.Join("helm", "charts", "cnpg-"+key), c.Version); err != nil {
-			return err
-		}
-	}
-	if err := pack(data, filepath.Join(Dir, "helm.tar")); err != nil {
+	if err := pack(ctx, m, data, filepath.Join(files, "helm.tar")); err != nil {
 		return err
+	}
+	images := filepath.Join(tmp, "images")
+	if err := registry.Save(ctx, m.Pinned, images); err != nil {
+		return err
+	}
+	var export bytes.Buffer
+	if err := registry.Export(ctx, images, reg.Digest, reg.Ref(), &export); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(files, "registry.tar"), export.Bytes(), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(tmp, versionsName), data, 0o644); err != nil {
+		return err
+	}
+	return writeTar(tmp, archive, versionsName, Dir, "images")
+}
+
+// Push puts the archive's files/ into Dir, anew, and copies its images
+// into the registry at host.
+func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error) {
+	tmp, err := os.MkdirTemp("", "fill-")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(tmp)) }()
+	if err := os.RemoveAll(Dir); err != nil {
+		return err
+	}
+	if err := readTar(archive, func(name string) string {
+		if strings.HasPrefix(name, Dir+"/") {
+			return name
+		}
+		return filepath.Join(tmp, name)
+	}); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(tmp, versionsName))
+	if err != nil {
+		return fmt.Errorf("%s: %w", archive, err)
+	}
+	m, err := versions.Parse(data)
+	if err != nil {
+		return fmt.Errorf("the versions file of %s: %w", archive, err)
 	}
 	var plain []string
 	if plainHTTP {
 		plain = append(plain, host)
 	}
-	rc := registry.Client(plain...)
-	var archive bytes.Buffer
-	if err := registry.Export(ctx, rc, m.Registry.Image, &archive); err != nil {
+	return registry.Push(ctx, registry.Client(plain...), m.Pinned, filepath.Join(tmp, "images"), host)
+}
+
+// Versions is the versions file in the archive.
+func Versions(archive string) ([]byte, error) {
+	var buf bytes.Buffer
+	err := Extract(archive, versionsName, &buf)
+	return buf.Bytes(), err
+}
+
+// Extract writes the file name of the archive to w.
+func Extract(archive, name string, w io.Writer) error {
+	f, err := os.Open(archive)
+	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(Dir, "registry.tar"), archive.Bytes(), 0o644); err != nil {
-		return err
+	r := tar.NewReader(f)
+	for {
+		h, err := r.Next()
+		if errors.Is(err, io.EOF) {
+			err = fmt.Errorf("%s has no %s", archive, name)
+		} else if err == nil && h.Name != name {
+			continue
+		} else if err == nil {
+			_, err = io.Copy(w, r)
+		}
+		return errors.Join(err, f.Close())
 	}
-	return registry.Copy(ctx, rc, m.Pinned, host)
 }
 
 // Download fetches d into file and checks its sha256, unless file has it
@@ -155,7 +231,20 @@ func Untar(archive, dir string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	r := tar.NewReader(z)
+	return unpack(tar.NewReader(z), archive, func(name string) string { return filepath.Join(dir, name) })
+}
+
+// readTar unpacks a plain tar archive, each file to the path to gives for
+// its name.
+func readTar(archive string, to func(name string) string) error {
+	f, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	return errors.Join(unpack(tar.NewReader(f), archive, to), f.Close())
+}
+
+func unpack(r *tar.Reader, archive string, to func(name string) string) error {
 	for {
 		h, err := r.Next()
 		if errors.Is(err, io.EOF) {
@@ -164,18 +253,15 @@ func Untar(archive, dir string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", archive, err)
 		}
-		path := filepath.Join(dir, h.Name)
-		if !strings.HasPrefix(path, filepath.Clean(dir)+string(os.PathSeparator)) {
+		if !filepath.IsLocal(h.Name) {
 			return fmt.Errorf("%s: %s is outside the archive", archive, h.Name)
 		}
+		file := to(h.Name)
 		switch h.Typeflag {
 		case tar.TypeDir:
-			err = os.MkdirAll(path, 0o755)
+			err = os.MkdirAll(file, 0o755)
 		case tar.TypeReg:
-			var data []byte
-			if data, err = io.ReadAll(r); err == nil {
-				err = errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, data, fs.FileMode(h.Mode)&0o755|0o644))
-			}
+			err = writeFile(file, r, fs.FileMode(h.Mode)&0o755|0o644)
 		}
 		if err != nil {
 			return err
@@ -183,54 +269,117 @@ func Untar(archive, dir string) error {
 	}
 }
 
-// The version of the one dependency, the only indented version.
-var dependencyVersion = regexp.MustCompile(`(?m)^([ \t]+version:).*$`)
-
-// wrapper sets the version of the upstream chart in the wrapper chart's
-// Chart.yaml and builds its charts/ with helm dependency build.
-func wrapper(ctx context.Context, dir, version string) error {
-	file := filepath.Join(dir, "Chart.yaml")
-	chart, err := os.ReadFile(file)
+func writeFile(file string, r io.Reader, mode fs.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
-	chart = dependencyVersion.ReplaceAll(chart, []byte(`$1 "`+version+`"`))
-	err = errors.Join(os.WriteFile(file, chart, 0o644), os.RemoveAll(filepath.Join(dir, "charts")), os.RemoveAll(filepath.Join(dir, "Chart.lock")))
-	if err != nil {
-		return err
-	}
-	helm := filepath.Join(Dir, "helm", "linux-amd64", "helm")
-	out, err := exec.CommandContext(ctx, helm, "dependency", "build", dir).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("helm dependency build %s: %w: %s", dir, err, out)
-	}
-	return nil
+	_, err = io.Copy(f, r)
+	return errors.Join(err, f.Close())
 }
 
-// pack writes helm/ and the versions file data into one tar archive, laid
-// out as in the checkout, the same bytes for the same content. Chart.lock
-// holds the time of the build, which the install needs not.
-func pack(data []byte, file string) error {
+// writeTar writes the files and directories names of dir, in that order,
+// into a plain tar archive, the same bytes for the same content.
+func writeTar(dir, archive string, names ...string) error {
+	f, err := os.Create(archive)
+	if err != nil {
+		return err
+	}
+	tw := tar.NewWriter(f)
+	for _, name := range names {
+		err = filepath.WalkDir(filepath.Join(dir, name), func(file string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(dir, file)
+			if err != nil {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			src, err := os.Open(file)
+			if err != nil {
+				return err
+			}
+			err = tw.WriteHeader(&tar.Header{Name: filepath.ToSlash(rel), Mode: int64(info.Mode().Perm()), Size: info.Size(), ModTime: time.Unix(0, 0)})
+			if err == nil {
+				_, err = io.Copy(tw, src)
+			}
+			return errors.Join(err, src.Close())
+		})
+		if err != nil {
+			break
+		}
+	}
+	return errors.Join(err, tw.Close(), f.Close())
+}
+
+// pack writes helm/ of the checkout and the versions file data into one tar
+// archive, laid out as in the checkout, the same bytes for the same
+// content. Each wrapper chart, helm/charts/cnpg-<key>, gets its upstream
+// chart charts.<key> as its dependency in Chart.yaml and in charts/.
+// Chart.lock holds the time of a build, which the install needs not.
+func pack(ctx context.Context, m *versions.Manifest, data []byte, file string) error {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	add := func(name string, mode int64, content []byte) error {
-		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(content)), ModTime: time.Unix(0, 0)}); err != nil {
+	add := func(name string, content []byte) error {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(content)), ModTime: time.Unix(0, 0)}); err != nil {
 			return err
 		}
 		_, err := tw.Write(content)
 		return err
 	}
-	err := filepath.WalkDir("helm", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || d.Name() == "Chart.lock" {
+	keys := make([]string, 0, len(m.Charts))
+	for key := range m.Charts {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	wrappers := map[string]bool{}
+	for _, key := range keys {
+		c := m.Charts[key]
+		dir := "helm/charts/cnpg-" + key
+		chart, err := os.ReadFile(dir + "/Chart.yaml")
+		if err != nil {
+			return fmt.Errorf("charts.%s: %w", key, err)
+		}
+		name, repo := path.Base(c.Repository), "oci://"+c.Registry
+		if d := path.Dir(c.Repository); d != "." {
+			repo += "/" + d
+		}
+		chart = fmt.Appendf(chart, "dependencies:\n  - name: %s\n    version: %q\n    repository: %s\n", name, c.Tag, repo)
+		var upstream bytes.Buffer
+		if err := registry.Chart(ctx, c.Name()+":"+c.Tag, &upstream); err != nil {
 			return err
 		}
-		content, err := os.ReadFile(path)
+		if err := errors.Join(add(dir+"/Chart.yaml", chart), add(dir+"/charts/"+name+"-"+c.Tag+".tgz", upstream.Bytes())); err != nil {
+			return err
+		}
+		wrappers[dir+"/Chart.yaml"] = true
+	}
+	err := filepath.WalkDir("helm", func(file string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		name := filepath.ToSlash(file)
+		// helm/charts/<chart>/charts/ and Chart.lock, as an earlier build
+		// with helm wrote them, and the Chart.yaml files written above.
+		parts := strings.Split(name, "/")
+		built := len(parts) > 4 && parts[1] == "charts" && parts[3] == "charts"
+		if built || path.Base(name) == "Chart.lock" || wrappers[name] {
+			return nil
+		}
+		content, err := os.ReadFile(file)
 		if err != nil {
 			return err
 		}
-		return add(filepath.ToSlash(path), 0o644, content)
+		return add(name, content)
 	})
-	if err := errors.Join(err, add(versions.File, 0o644, data), tw.Close()); err != nil {
+	if err := errors.Join(err, add(versions.File, data), tw.Close()); err != nil {
 		return err
 	}
 	return os.WriteFile(file, buf.Bytes(), 0o644)

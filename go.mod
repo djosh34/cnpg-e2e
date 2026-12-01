@@ -1,4 +1,4 @@
-module github.com/djosh34/cnpg-e2e
+module cnpg-e2e
 
 go 1.27.2
 

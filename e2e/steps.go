@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"cnpg-e2e/e2e/versions"
 	"github.com/cucumber/godog"
 	messages "github.com/cucumber/messages/go/v34"
-	"github.com/djosh34/cnpg-e2e/e2e/versions"
 )
 
 // The line shapes. Most lines are "<thing> is <word>": the step looks up
@@ -60,17 +60,18 @@ func (s *scenario) bind(sc *godog.ScenarioContext) {
 
 // scenario is the state of the run's one scenario.
 type scenario struct {
-	ctx     context.Context
-	name    string
-	m       *versions.Manifest // the run's versions file
-	data    []byte             // and its content
-	before  *versions.Manifest // main's, which the upgrade installs first
-	results *results
-	lab     *lab
-	cache   string // whether the cluster started from the cache, or why not
-	up      bool   // the cluster and its database are up
-	failure error  // why the scenario failed
-	fault   error  // why tearDown could not keep the run's files
+	ctx      context.Context
+	name     string
+	m        *versions.Manifest // the run's versions file
+	fill     string             // the archive it was fetched into
+	baseline string             // the archive the upgrade installs first
+	before   *versions.Manifest // its versions file, once installed
+	results  *results
+	lab      *lab
+	cache    string // whether the cluster started from the cache, or why not
+	up       bool   // the cluster and its database are up
+	failure  error  // why the scenario failed
+	fault    error  // why tearDown could not keep the run's files
 
 	kind  messages.PickleStepType // Given, When or Then of the line running
 	roles map[string]string       // the instances by role, from the first line that names one

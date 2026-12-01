@@ -4,73 +4,45 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/djosh34/cnpg-e2e/e2e/versions"
+	"cnpg-e2e/e2e/versions"
 	"github.com/regclient/regclient"
 	"github.com/regclient/regclient/types/manifest"
 	"github.com/regclient/regclient/types/platform"
 	"github.com/regclient/regclient/types/ref"
 )
 
-// Every package is a copy of the Docker Hardened Image or chart of the same
-// name on dhi.io, except these, by package name.
-var sources = map[string]string{
-	// DHI has no barman-cloud chart.
-	"plugin-barman-cloud": "ghcr.io/cloudnative-pg/charts/plugin-barman-cloud",
-}
-
-// Mirror copies each image and chart of the versions file into this repo's
-// packages, from its source, with its signatures and attestations, and
-// writes the tags and image digests it copied into the file. It copies by
-// the file's tags, or with latest by the newest tag of the same kind at the
-// source (see newestTag). A new package must be made public once.
-func Mirror(ctx context.Context, latest bool) error {
-	data, err := os.ReadFile(versions.File)
-	if err != nil {
-		return err
-	}
-	data, err = versions.Update(data, func(p versions.Pin) (versions.Pin, error) {
-		name, ok := strings.CutPrefix(p.Repository, versions.Packages+"/")
-		if !ok || p.Tag == "" {
-			return p, fmt.Errorf("%s is not one of this repo's packages by tag", p.Repository)
-		}
-		src := "dhi.io/" + name
-		if s, ok := sources[name]; ok {
-			src = s
-		}
-		// A new client for each package: with one client for all of them,
-		// dhi.io answered unauthorized from the second repository on.
+// Update is the versions file data with the digest of each image and chart
+// at its tag, where the file names it. With latest it first moves each tag
+// to the newest of the same kind (see newestTag). It copies nothing.
+func Update(ctx context.Context, data []byte, latest bool) ([]byte, error) {
+	return versions.Update(data, func(from versions.Image) (versions.Image, error) {
 		rc := Client()
-		tag := p.Tag
+		to := from
 		if latest {
-			tags, err := tagList(ctx, rc, src)
+			tags, err := tagList(ctx, rc, from.Name())
 			if err != nil {
-				return p, err
+				return from, err
 			}
-			if tag, err = newestTag(tags, p.Tag); err != nil {
-				return p, fmt.Errorf("%s: %w", src, err)
+			if to.Tag, err = newestTag(tags, from.Tag); err != nil {
+				return from, fmt.Errorf("%s: %w", from.Name(), err)
 			}
 		}
-		digest, err := mirror(ctx, rc, src+":"+tag, p.Repository+":"+tag)
+		digest, err := amd64Digest(ctx, rc, to.Name()+":"+to.Tag)
 		if err != nil {
-			return p, err
+			return from, err
 		}
-		log.Printf("mirror: %s:%s@%s", p.Repository, tag, digest)
-		if p.Digest == "" {
-			// A chart, pinned by its version alone.
-			digest = ""
+		if from.Digest != "" {
+			// An image; a chart is pinned by its version alone.
+			to.Digest = digest
 		}
-		return versions.Pin{Repository: p.Repository, Tag: tag, Digest: digest}, nil
+		log.Printf("update: %s:%s@%s", to.Name(), to.Tag, digest)
+		return to, nil
 	})
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(versions.File, data, 0o644)
 }
 
 // tagList is every tag of the repository src.
@@ -135,11 +107,9 @@ func numbers(version string) ([]int, error) {
 	return nums, nil
 }
 
-// mirror copies the image or chart src, by tag, to dst, by the same tag:
-// an image's whole index, with its signatures and attestations. It returns
-// the digest of the linux/amd64 image, which the nodes run, or of the
-// chart.
-func mirror(ctx context.Context, rc *regclient.RegClient, src, dst string) (string, error) {
+// amd64Digest is the digest of the linux/amd64 image of the image or chart
+// src, by tag, which the nodes run, or of the chart itself.
+func amd64Digest(ctx context.Context, rc *regclient.RegClient, src string) (string, error) {
 	r, err := ref.New(src)
 	if err != nil {
 		return "", err
@@ -148,12 +118,8 @@ func mirror(ctx context.Context, rc *regclient.RegClient, src, dst string) (stri
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", src, err)
 	}
-	digest := m.GetDescriptor().Digest.String()
-	// By digest, so the copy is the one the file gets, even when the tag
-	// moves meanwhile.
-	err = copyImage(ctx, rc, src+"@"+digest, dst, regclient.ImageWithReferrers(), regclient.ImageWithDigestTags())
-	if err != nil || !m.IsList() {
-		return digest, err
+	if !m.IsList() {
+		return m.GetDescriptor().Digest.String(), nil
 	}
 	amd64, err := manifest.GetPlatformDesc(m, &platform.Platform{OS: "linux", Architecture: "amd64"})
 	if err != nil {

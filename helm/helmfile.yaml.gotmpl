@@ -12,6 +12,12 @@
 # The secrets come from the environment, which Ansible sets. PG_RESTORE
 # true adds pg-restore, a second cluster restored from pg's backups.
 {{- $v := readFile "../versions/versions.yaml" | fromYaml }}
+{{- /* Each image of the versions file in the forms the charts take. */}}
+{{- $ref := dict }}
+{{- range $name, $i := $v.images }}
+{{- $_ := set $ref $name (printf "%s/%s:%s@%s" $i.registry $i.repository $i.tag $i.digest) }}
+{{- end }}
+{{- $img := $v.images }}
 {{- $present := eq (requiredEnv "REGISTRY_PRESENT") "true" }}
 {{- $restore := eq (env "PG_RESTORE") "true" }}
 {{- $ca := requiredEnv "COMPANY_CA" }}
@@ -29,7 +35,7 @@ releases:
     needs: {{ if $present }}[registry/prepull]{{ else }}[]{{ end }}
     values:
       - values/registry.yaml
-      - image: {{ $v.registry.image | toJson }}
+      - image: {{ $ref.registry | toJson }}
         ca: {{ $ca | toJson }}
         httpSecret: {{ requiredEnv "REGISTRY_HTTP_SECRET" | toJson }}
         s3:
@@ -41,22 +47,36 @@ releases:
     chart: ./charts/prepull
     needs: {{ if $present }}[]{{ else }}[registry/registry]{{ end }}
     values:
-      - image: {{ $v.prepull.image | toJson }}
-        versions: {{ omit $v "k3s" "charts" "lab" | toJson }}
+      - image: {{ $ref.pause | toJson }}
+        images: {{ values $ref | sortAlpha | toJson }}
 
   - name: cert-manager
     namespace: cert-manager
     chart: ./charts/cnpg-cert-manager
     needs: [registry/prepull]
     values:
-      - cert-manager-chart: {{ index $v "cert-manager" | toJson }}
+      - cert-manager-chart:
+          image: {{ index $img "cert-manager-controller" | toJson }}
+          webhook:
+            image: {{ index $img "cert-manager-webhook" | toJson }}
+          cainjector:
+            image: {{ index $img "cert-manager-cainjector" | toJson }}
+          acmesolver:
+            image: {{ index $img "cert-manager-acmesolver" | toJson }}
+          startupapicheck:
+            image: {{ index $img "cert-manager-startupapicheck" | toJson }}
 
   - name: cnpg
     namespace: cnpg-system
     chart: ./charts/cnpg-cloudnative-pg
     needs: [registry/prepull]
     values:
-      - cloudnative-pg-chart: {{ index $v "cloudnative-pg" | toJson }}
+      # The chart has no digest field, so the digest is in the tag.
+      {{- $cnpg := index $img "cloudnative-pg" }}
+      - cloudnative-pg-chart:
+          image:
+            repository: {{ printf "%s/%s" $cnpg.registry $cnpg.repository | toJson }}
+            tag: {{ printf "%s@%s" $cnpg.tag $cnpg.digest | toJson }}
 
   # Its webhook's certificate is cert-manager's, and it serves CNPG.
   - name: barman-cloud
@@ -64,12 +84,22 @@ releases:
     chart: ./charts/cnpg-plugin-barman-cloud
     needs: [cert-manager/cert-manager, cnpg-system/cnpg]
     values:
-      - plugin-barman-cloud: {{ index $v "plugin-barman-cloud" | toJson }}
-      # The plugin reads its sidecar image only when it starts, so a new
-      # one restarts it, before pg restarts its instances.
+      # The chart has no digest fields, so each digest is in its tag.
+      {{- $plugin := index $img "plugin-barman-cloud" }}
+      {{- $sidecar := index $img "plugin-barman-cloud-sidecar" }}
       - plugin-barman-cloud:
+          image:
+            registry: {{ $plugin.registry | toJson }}
+            repository: {{ $plugin.repository | toJson }}
+            tag: {{ printf "%s@%s" $plugin.tag $plugin.digest | toJson }}
+          sidecarImage:
+            registry: {{ $sidecar.registry | toJson }}
+            repository: {{ $sidecar.repository | toJson }}
+            tag: {{ printf "%s@%s" $sidecar.tag $sidecar.digest | toJson }}
+          # The plugin reads its sidecar image only when it starts, so a
+          # new one restarts it, before pg restarts its instances.
           podAnnotations:
-            sidecar-image: {{ (index $v "plugin-barman-cloud").sidecarImage.tag | toJson }}
+            sidecar-image: {{ printf "%s@%s" $sidecar.tag $sidecar.digest | toJson }}
 
   - name: pg
     namespace: databases
@@ -80,10 +110,10 @@ releases:
       - values/pg.yaml
       - &pg
         postgresql:
-          imageName: {{ $v.postgresql.imageName | toJson }}
+          imageName: {{ $ref.postgres | toJson }}
         cluster:
-          postgresUID: {{ $v.postgresql.postgresUID }}
-          postgresGID: {{ $v.postgresql.postgresGID }}
+          postgresUID: {{ $v.postgresql.uid }}
+          postgresGID: {{ $v.postgresql.gid }}
         ca: {{ $ca | toJson }}
         acme:
           ca: {{ $ca | toJson }}
@@ -136,7 +166,14 @@ releases:
     needs: [registry/prepull, otel/otel-client]
     values:
       - values/otel-agent.yaml
-      - opentelemetry-collector-chart: {{ $v.agent | toJson }}
+      - opentelemetry-collector-chart: &otel
+          command:
+            name: {{ (index $v "opentelemetry-collector").command | toJson }}
+          {{- $otel := index $img "opentelemetry-collector" }}
+          image:
+            repository: {{ printf "%s/%s" $otel.registry $otel.repository | toJson }}
+            tag: {{ $otel.tag | toJson }}
+            digest: {{ $otel.digest | toJson }}
 
   - name: otel-cluster
     namespace: otel
@@ -144,4 +181,4 @@ releases:
     needs: [registry/prepull, otel/otel-client]
     values:
       - values/otel-cluster.yaml
-      - opentelemetry-collector-chart: {{ $v.cluster | toJson }}
+      - opentelemetry-collector-chart: *otel

@@ -1,5 +1,5 @@
-# One registry on every node, on port 5000 of the node's address, where
-# registries.yaml sends the node's pulls from ghcr.io. A node runs one at a
+# One registry on every node, on port 5000 of the node, where
+# registries.yaml sends every pull of the node. A node runs one at a
 # time, since both would take the port: an update replaces them node by
 # node, after the prepull put the new image on every node.
 apiVersion: apps/v1
