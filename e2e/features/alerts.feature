@@ -19,8 +19,8 @@ Feature: One scenario per alert
     CNPGReplicaDown can fire. Once the nodes start, replica 2 reports again
     before it streams from the primary, with the age of its last replayed
     transaction as its lag, so CNPGReplicaLag can fire for it. The first
-    commits on the primary wait up to about 10 s, until a replica streams
-    again, so CNPGWritesBlocked can fire for the primary.
+    commits on the primary wait until a replica applies them, which can
+    take 10 s, so CNPGWritesBlocked can fire for the primary.
 
     Given a running cluster
     When the primary's node and replica 1's node are killed
