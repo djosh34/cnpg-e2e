@@ -316,3 +316,56 @@ func storeStarts(ctx context.Context, s *scenario, _ args) error {
 	logf("the store is back")
 	return nil
 }
+
+// changeObjectStore: evidence. It sets an annotation on the ObjectStore,
+// a new value every 0.5 s, until the scenario's backup has ended, so its
+// resourceVersion changes while the plugin takes the backup.
+func changeObjectStore(ctx context.Context, s *scenario, _ args) error {
+	for n := 1; ; n++ {
+		if _, err := kubectl(ctx, "annotate", "objectstore", clusterName+"-store", "-n", namespace,
+			"--overwrite", "e2e/change="+strconv.Itoa(n)); err != nil {
+			return err
+		}
+		phase, err := kubectl(ctx, "get", "backup", scenarioBackup, "-n", namespace, "-o", "jsonpath={.status.phase}")
+		if err != nil {
+			return err
+		}
+		if phase == "completed" || phase == "failed" {
+			s.detail = fmt.Sprintf("%d changes, the backup %s", n, phase)
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// backupInStatus: evidence. The ObjectStore's status gives the scenario's
+// backup as the last successful one: its time is not before the backup's
+// end.
+func backupInStatus(ctx context.Context, s *scenario, _ args) error {
+	stopped, err := kubectl(ctx, "get", "backup", scenarioBackup, "-n", namespace, "-o", "jsonpath={.status.stoppedAt}")
+	if err != nil {
+		return err
+	}
+	last, err := kubectl(ctx, "get", "objectstore", clusterName+"-store", "-n", namespace, "-o",
+		"jsonpath={.status.serverRecoveryWindow."+clusterName+".lastSuccessfulBackupTime}")
+	if err != nil {
+		return err
+	}
+	s.detail = "the backup ended " + stopped + ", the status gives " + last
+	end, err := time.Parse(time.RFC3339, stopped)
+	if err != nil {
+		return err
+	}
+	got, err := time.Parse(time.RFC3339, last)
+	if err != nil {
+		return err
+	}
+	if got.Before(end.Truncate(time.Second)) {
+		return errors.New(s.detail)
+	}
+	return nil
+}

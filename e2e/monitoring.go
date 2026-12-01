@@ -651,3 +651,52 @@ func (m *monitoring) history(ctx context.Context, from time.Time) string {
 	}
 	return out
 }
+
+// evidenceQueries are the series that metrics.txt keeps, every 5 s.
+var evidenceQueries = []string{
+	`ALERTS{alertname=~"CNPGWritesBlocked|CNPGBackupFailing"}`,
+	`cnpg_sync_replication_waiting`,
+	`cnpg_sync_replication_longest_seconds`,
+	`barman_cloud_cloudnative_pg_io_last_available_backup_timestamp`,
+	`barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp`,
+	`cnpg_pg_stat_archiver_last_archived_time`,
+	`cnpg_pg_stat_archiver_last_failed_time`,
+	`cnpg_sample:primary`,
+}
+
+// evidence is each of evidenceQueries since from, every 5 s, one line per
+// sample: the time (UTC) and the value.
+func (m *monitoring) evidence(ctx context.Context, from time.Time) string {
+	out := ""
+	for _, query := range evidenceQueries {
+		q := url.Values{}
+		q.Set("query", query)
+		q.Set("start", strconv.FormatInt(from.Unix(), 10))
+		q.Set("end", strconv.FormatInt(time.Now().Unix(), 10))
+		q.Set("step", "5")
+		var resp struct {
+			Data struct {
+				Result []struct {
+					Metric map[string]string `json:"metric"`
+					Values [][2]any          `json:"values"`
+				} `json:"result"`
+			} `json:"data"`
+		}
+		if err := m.get(ctx, "http://"+prometheusIP+":9090/api/v1/query_range?"+q.Encode(), &resp); err != nil {
+			out += fmt.Sprintf("## %s\n%v\n\n", query, err)
+			continue
+		}
+		for _, r := range resp.Data.Result {
+			out += fmt.Sprintf("## %s %v\n", query, r.Metric)
+			for _, v := range r.Values {
+				t, ok := v[0].(float64)
+				if !ok {
+					continue
+				}
+				out += fmt.Sprintf("%s %v\n", time.Unix(int64(t), 0).UTC().Format(time.TimeOnly), v[1])
+			}
+			out += "\n"
+		}
+	}
+	return out
+}

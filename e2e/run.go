@@ -117,6 +117,7 @@ func (s *scenario) tearDown(err error) error {
 			say(os.Stdout, "\n%s", state)
 		}
 		fault = errors.Join(fault, s.results.write("state.txt", state))
+		fault = errors.Join(fault, s.results.write("metrics.txt", s.lab.mon.evidence(keep, s.lab.started)))
 	}
 	s.fault = fault
 	return err
@@ -154,6 +155,10 @@ var stateCommands = [][]string{
 	// CNPG's jobs, such as a restore's: their pods end and show only as
 	// Error otherwise.
 	{"kubectl", "logs", "-n", namespace, "-l", "cnpg.io/jobRole", "--all-containers", "--tail=50", "--prefix", "--max-log-requests=20"},
+	// Evidence: the ObjectStore with its status, and the whole log of the
+	// plugin's sidecar in each instance.
+	{"kubectl", "get", "objectstores", "-A", "-o", "yaml"},
+	{"kubectl", "logs", "-n", namespace, "-l", "cnpg.io/cluster=" + clusterName + ",cnpg.io/podRole=instance", "-c", "plugin-barman-cloud", "--tail=-1", "--prefix", "--timestamps"},
 }
 
 // state is the state of the lab and the cluster, with the alerts' history.

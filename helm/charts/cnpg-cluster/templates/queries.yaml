@@ -118,10 +118,16 @@ data:
       # its standby, but at hundreds of commits a second some session waits
       # at almost every moment, so a count of all waiting sessions would
       # hardly ever be 0 under load.
+      # Evidence: the query of main, with how long the oldest waiting
+      # statement has run.
       query: |
-        SELECT count(*) AS waiting FROM pg_stat_activity
-        WHERE wait_event = 'SyncRep' AND query_start < now() - interval '5 seconds'
+        SELECT count(*) AS waiting,
+               coalesce(max(extract(epoch FROM now() - query_start)), 0) AS longest_seconds
+        FROM pg_stat_activity WHERE wait_event = 'SyncRep'
       metrics:
         - waiting:
             usage: GAUGE
-            description: Sessions waiting for a synchronous standby to confirm their commit, of a statement that started over 5 s ago
+            description: Sessions waiting for a synchronous standby to confirm their commit
+        - longest_seconds:
+            usage: GAUGE
+            description: How long the oldest waiting statement has run, in seconds
