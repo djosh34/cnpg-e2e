@@ -110,6 +110,14 @@ func Fetch(ctx context.Context, data []byte, archive string) (err error) {
 // Push puts the archive's files/ into Dir, anew, and copies its images
 // into the registry at host.
 func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error) {
+	data, err := Versions(archive)
+	if err != nil {
+		return err
+	}
+	m, err := versions.Parse(data)
+	if err != nil {
+		return fmt.Errorf("the versions file of %s: %w", archive, err)
+	}
 	tmp, err := os.MkdirTemp("", "fill-")
 	if err != nil {
 		return err
@@ -125,14 +133,6 @@ func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error)
 		return filepath.Join(tmp, name)
 	}); err != nil {
 		return err
-	}
-	data, err := os.ReadFile(filepath.Join(tmp, versionsName))
-	if err != nil {
-		return fmt.Errorf("%s: %w", archive, err)
-	}
-	m, err := versions.Parse(data)
-	if err != nil {
-		return fmt.Errorf("the versions file of %s: %w", archive, err)
 	}
 	var plain []string
 	if plainHTTP {
