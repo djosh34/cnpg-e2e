@@ -16,7 +16,7 @@ opentelemetry-collector-chart:
       prometheus:
         config:
           scrape_configs:
-            # Every 5 s: CNPGWritesBlocked must see a wait of 10 s. The
+            # Every 5 s: CNPGWritesBlocked needs five samples in 30 s. The
             # metrics are plain HTTP, CNPG's default.
             - job_name: cnpg
               scrape_interval: 5s

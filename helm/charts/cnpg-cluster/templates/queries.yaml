@@ -7,7 +7,8 @@
 #   expected values come from values/cluster.yaml and CNPG's fixed roles and
 #   lines.
 # - replica: cnpg_replica_lag_seconds, on replicas only.
-# - sync_replication: cnpg_sync_replication_waiting.
+# - sync_replication: cnpg_sync_replication_waiting, _confirmed_bytes and
+#   _behind_bytes, on the primary only.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -113,10 +114,27 @@ data:
             usage: GAUGE
             description: 0 when the replica has replayed all the WAL its primary reported, else the age of the last transaction it replayed, in seconds
     sync_replication:
-      # Sessions waiting right now for a standby to confirm their commit.
+      # The sessions waiting right now for a standby to confirm their commit,
+      # and the WAL the standbys confirmed. A commit returns once one standby
+      # replayed it (synchronous_commit remote_apply, ANY 1), so the confirmed
+      # WAL is the furthest replay_lsn of the synchronous standbys, 0 while
+      # none is connected. Each commit waits a moment, so a session caught
+      # waiting does not show that commits are blocked; confirmed WAL that
+      # stays behind does.
       query: |
-        SELECT count(*) AS waiting FROM pg_stat_activity WHERE wait_event = 'SyncRep'
+        SELECT (SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'SyncRep') AS waiting,
+               pg_wal_lsn_diff(s.confirmed, '0/0') AS confirmed_bytes,
+               pg_wal_lsn_diff(pg_current_wal_lsn(), s.confirmed) AS behind_bytes
+        FROM (SELECT coalesce(max(replay_lsn), '0/0') AS confirmed
+              FROM pg_stat_replication WHERE sync_state IN ('sync', 'quorum')) s
+        WHERE NOT pg_is_in_recovery()
       metrics:
         - waiting:
             usage: GAUGE
             description: Sessions waiting for a synchronous standby to confirm their commit
+        - confirmed_bytes:
+            usage: GAUGE
+            description: The position of the WAL the synchronous standbys replayed, in bytes, 0 while none is connected
+        - behind_bytes:
+            usage: GAUGE
+            description: How far the WAL the synchronous standbys replayed is behind the primary's WAL, in bytes

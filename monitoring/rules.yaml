@@ -263,33 +263,40 @@ groups:
           summary: Metrics of instance {{ $labels.pod }} of {{ $labels.namespace }}/{{ $labels.cluster }} are missing.
           description: Its exporter answers without the metrics of its queries, or the compliance query fails, for example without its grants.
 
-  # Evaluated every 5 s, with the exporter scraped at least as often, so a
-  # wait of 10 s is seen and a shorter one is not.
+  # Evaluated every 5 s, with the exporter scraped at least as often.
   - name: cnpg-sample-writes
     interval: 5s
     rules:
-      # Sessions on the primary that wait for a synchronous standby to confirm
-      # their commit, from the chart's query: every commit waits while no
-      # standby confirms. A series counts only while its samples arrive: two
-      # in the last 15 s. A collector lost with its node sends no stale
-      # marker, and its last sample, which may have caught a commit waiting,
-      # would otherwise count for the evaluator's lookback; when its last two
-      # samples both caught sessions waiting, the alert can fire once. Each
-      # series on its own: an instance that comes back under a new address has
-      # a new series.
+      # Commits on the primary waited for a synchronous standby at every
+      # sample of the last 30 s, and the WAL the standbys confirmed did not
+      # move while the primary's WAL was ahead of it, from the chart's
+      # sync_replication query. Every commit waits a moment for its standby,
+      # so a session caught waiting alone does not count. A series counts
+      # only while its samples arrive: five in the last 30 s. A collector lost
+      # with its node sends no stale marker, and its last sample would
+      # otherwise count for the evaluator's lookback. Each series on its own:
+      # an instance that comes back under a new address has a new series. It
+      # keeps firing for 30 s after the condition ends, so one sample without
+      # a waiter, as when clients time out and connect again, does not
+      # resolve it. It misses two cases: a standby that streams but replays
+      # slowly moves the confirmed WAL, and clients that leave no session
+      # waiting at some sample in every 30 s never meet the condition.
       - alert: CNPGWritesBlocked
         expr: |
           max by (namespace, cluster, pod) (
-            cnpg_sync_replication_waiting
-            and count_over_time(cnpg_sync_replication_waiting[15s]) > 1
-          ) > 0
+            cnpg_sync_replication_waiting > 0
+            and min_over_time(cnpg_sync_replication_waiting[30s]) > 0
+            and changes(cnpg_sync_replication_confirmed_bytes[30s]) == 0
+            and count_over_time(cnpg_sync_replication_confirmed_bytes[30s]) >= 5
+            and min_over_time(cnpg_sync_replication_behind_bytes[30s]) > 0
+          )
           and on (namespace, cluster) cnpg_sample:database
-        for: 10s
+        keep_firing_for: 30s
         labels:
           severity: critical
         annotations:
           summary: Commits on {{ $labels.pod }} of {{ $labels.namespace }}/{{ $labels.cluster }} wait for a synchronous standby.
-          description: "{{ $value }} sessions wait for a standby to confirm their commit. Reads still work."
+          description: "{{ $value }} sessions waited for a standby to confirm their commit at the last sample that matched. Reads still work."
 
   # The alerts of the k3s and etcd certificates, cert-manager's certificates
   # and the data volumes, from the kubelet's and cert-manager's own metrics.
