@@ -129,7 +129,9 @@ jobs:
 
   cache:
     needs: [fetch]
-    if: github.event_name == 'push'
+    # On a push, plan and update are skipped, and without a status check
+    # GitHub skips every job that needs one of them, here through fetch.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.fetch.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     permissions:
