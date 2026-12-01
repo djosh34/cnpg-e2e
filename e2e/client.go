@@ -44,7 +44,8 @@ func (s *scenario) startClient(ctx context.Context) error {
 		opts: []testcontainers.ContainerCustomizer{
 			testcontainers.WithEntrypoint("/client"),
 			testcontainers.WithCmd("-name", clientName, "-acme", acmeDirectory, "-ca", "/ca.crt",
-				"-hosts", strings.Join(hosts, ","), "-writes="+strconv.FormatBool(s.writes)),
+				"-hosts", strings.Join(hosts, ","), "-writes="+strconv.FormatBool(s.writes),
+				"-rate", strconv.Itoa(s.rate)),
 			testcontainers.WithEnv(map[string]string{"EAB_KID": key.id, "EAB_HMAC": key.key}),
 		},
 	})
@@ -213,6 +214,34 @@ func (l clientLog) acknowledged() []string {
 		}
 	}
 	return ns
+}
+
+// perSecond is how many reads or writes a second, by what, were ok and were
+// tried, from the first one's start to the last one's end, and how many
+// failed.
+func (l clientLog) perSecond(what string) (ok, tried float64, failed int) {
+	var first, last int64
+	n, acked := 0, 0
+	for _, line := range l.lines {
+		if line.what != what {
+			continue
+		}
+		if n == 0 || line.start < first {
+			first = line.start
+		}
+		last = max(last, line.end)
+		n++
+		if line.ok() {
+			acked++
+		} else {
+			failed++
+		}
+	}
+	if last > first {
+		seconds := float64(last-first) / 1000
+		ok, tried = float64(acked)/seconds, float64(n)/seconds
+	}
+	return ok, tried, failed
 }
 
 func (line logLine) ok() bool { return line.result == "ok" }

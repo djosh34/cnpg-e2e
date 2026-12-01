@@ -28,6 +28,7 @@ import (
 //	<ALERT> [<severity>] fired|may fire|fires|resolves|has not fired for <who> [< N s [after the <event>]]
 //	Alertmanager gets|sends|mutes [the resolved] <ALERT> [<severity>] for <who> [< N s [after the <event>]]
 //	no writes
+//	N reads and writes a second
 //
 // A check waits up to "< N s" from the line above or after the event, or
 // else up to its word's own limit. "for N s" watches it for N s, and
@@ -42,6 +43,7 @@ const (
 	alertLine = `^([A-Z]\w+)(?: (warning|critical))? (fired|may fire|fires|resolves|has not fired) for (.+?)(?:` + within + `)?$`
 	amLine    = `^Alertmanager (gets|sends|mutes) (the resolved )?([A-Z]\w+)(?: (warning|critical))? for (.+?)(?:` + within + `)?$`
 	quietLine = `^no writes$`
+	rateLine  = `^(\d+) reads and writes a second$`
 )
 
 func (s *scenario) bind(sc *godog.ScenarioContext) {
@@ -56,6 +58,7 @@ func (s *scenario) bind(sc *godog.ScenarioContext) {
 	sc.Step(alertLine, s.alert)
 	sc.Step(amLine, s.alertmanager)
 	sc.Step(quietLine, s.noWrites)
+	sc.Step(rateLine, s.readsAndWritesASecond)
 }
 
 // scenario is the state of the run's one scenario.
@@ -80,6 +83,7 @@ type scenario struct {
 	clientRan   bool      // the client was started
 	clientEnded time.Time // when it was stopped
 	writes      bool      // false after "Given no writes"
+	rate        int       // the client's reads a second, and writes a second: 4, or what "Given N reads and writes a second" says
 
 	// The outages in place, which endOutages ends after a failed line.
 	down     []string // the nodes killed and not started again
@@ -118,7 +122,7 @@ func (s *scenario) beforeStep(ctx context.Context, st *godog.Step) (context.Cont
 	s.kind, s.stepStart, s.detail = st.Type, time.Now(), ""
 	logf("%s %s", keyword(st.Type), st.Text)
 	if st.Type != messages.PickleStepType_CONTEXT && s.up && !s.clientRan && s.failure == nil {
-		logf("starting the client, writes %t", s.writes)
+		logf("starting the client, writes %t, %d reads and writes a second", s.writes, s.rate)
 		if err := s.startClient(ctx); err != nil {
 			return ctx, fmt.Errorf("the client: %w", err)
 		}
@@ -379,6 +383,21 @@ func (s *scenario) noWrites() error {
 		return errors.New("no writes must come before the first When")
 	}
 	s.writes = false
+	return nil
+}
+
+// readsAndWritesASecond: "Given N reads and writes a second": the client
+// starts a read and a write every 1/N s, whether or not the ones before
+// have ended.
+func (s *scenario) readsAndWritesASecond(n string) error {
+	if s.clientRan {
+		return errors.New("reads and writes a second must come before the first When")
+	}
+	rate, err := strconv.Atoi(n)
+	if err != nil || rate < 1 || rate > 1000000 {
+		return fmt.Errorf("%s reads and writes a second: give 1 to 1000000", n)
+	}
+	s.rate = rate
 	return nil
 }
 

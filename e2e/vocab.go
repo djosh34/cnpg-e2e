@@ -490,11 +490,20 @@ func (s *scenario) acknowledgedOn(ctx context.Context, cluster string) error {
 			lost = append(lost, n)
 		}
 	}
+	var load string
+	for _, what := range []string{"write", "read"} {
+		if what == "write" && !s.writes {
+			continue
+		}
+		ok, tried, failed := log.perSecond(what)
+		load += fmt.Sprintf("; %ss %.0f ok and %.0f tried a second, target %d, %d failed", what, ok, tried, s.rate, failed)
+	}
 	if len(lost) > 0 {
+		s.detail = fmt.Sprintf("%d acknowledged writes, %d not on %s%s", len(acked), len(lost), primary, load)
 		return fmt.Errorf("%d of %d acknowledged writes are not on %s, the first: %s",
 			len(lost), len(acked), primary, strings.Join(lost[:min(5, len(lost))], " "))
 	}
-	s.detail = fmt.Sprintf("%d acknowledged writes, all on %s", len(acked), primary)
+	s.detail = fmt.Sprintf("%d acknowledged writes, all on %s%s", len(acked), primary, load)
 	return nil
 }
 
@@ -561,8 +570,10 @@ func longestWriteGap(ctx context.Context, s *scenario) (time.Duration, error) {
 
 // longestGap is the longest time without an ok line of what, from the
 // client's first one to now, to when the client ended, or for writes to
-// when they stopped.
+// when they stopped. Now is before the log is read: at 1000 lines a second
+// reading it takes seconds, which would count as a gap.
 func (s *scenario) longestGap(ctx context.Context, what string) (time.Duration, error) {
+	to := time.Now()
 	log, err := s.clientLog(ctx)
 	if err != nil {
 		return 0, err
@@ -571,7 +582,6 @@ func (s *scenario) longestGap(ctx context.Context, what string) (time.Duration, 
 	if !ok {
 		return 0, fmt.Errorf("the client has no %s", what)
 	}
-	to := time.Now()
 	if !s.clientEnded.IsZero() {
 		to = s.clientEnded
 	}

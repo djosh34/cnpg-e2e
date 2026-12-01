@@ -8,11 +8,12 @@
 // address is the <host>:<port> the client connected to, or - when it has
 // none. what is one of:
 //
-//   - read: a query every 0.25 s, through the read pool. ok or fail; the
-//     detail is the server's own address and whether it is in recovery, or
+//   - read: a query at -rate a second, 4 by default, through the read pool.
+//     ok or fail; the detail is the server's own address and whether it is
+//     in recovery, or the error.
+//   - write: an insert at -rate a second, through the write pool. ok or
+//     fail; the detail is the insert's n and the server's own address, or
 //     the error.
-//   - write: an insert every 0.25 s, through the write pool. ok or fail; the
-//     detail is the insert's n and the server's own address, or the error.
 //   - connect: a connect to the rw port of one host alone, every 0.25 s for
 //     each host, which shows whether rw takes connections. ok or fail.
 //   - writes: stopped, once the writes stopped.
@@ -25,7 +26,7 @@
 //
 // Usage:
 //
-//	client -name <name> -acme <directory URL> -ca <file> -hosts <host>[,<host>...] [-writes=false]
+//	client -name <name> -acme <directory URL> -ca <file> -hosts <host>[,<host>...] [-writes=false] [-rate <reads and writes a second>]
 //
 // The environment variables EAB_KID and EAB_HMAC hold the EAB key of the
 // client's ACME account. The client logs in as orders to the database
@@ -53,6 +54,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -94,8 +96,9 @@ const (
 	readRow   = `SELECT host(inet_server_addr()), pg_is_in_recovery()`
 )
 
-// Enough connections for every attempt of the last 10 s, 0.25 s apart,
-// while connects or commits wait.
+// At 4 reads a second, enough connections for every read of the last 10 s
+// while connects or commits wait. At a high rate the reads and writes that wait
+// for a connection queue, and those that wait over attemptTimeout fail.
 const maxConns = 40
 
 func main() {
@@ -117,11 +120,16 @@ func run() error {
 	directory := flag.String("acme", "", "the ACME directory URL of the company CA")
 	caFile := flag.String("ca", "", "the company CA, in PEM")
 	hostList := flag.String("hosts", "", "the database hosts, separated by commas")
-	writes := flag.Bool("writes", true, "write every 0.25 s")
+	writes := flag.Bool("writes", true, "write at -rate a second")
+	rate := flag.Int("rate", 4, "the reads a second, and the writes a second")
 	flag.Parse()
 	if *name == "" || *directory == "" || *caFile == "" || *hostList == "" || flag.NArg() != 0 {
 		flag.Usage()
 		return errors.New("-name, -acme, -ca and -hosts are needed")
+	}
+	if *rate < 1 || *rate > 1000000 {
+		flag.Usage()
+		return errors.New("-rate is 1 to 1000000 a second")
 	}
 	hosts := strings.Split(*hostList, ",")
 
@@ -156,16 +164,17 @@ func run() error {
 	stopWrites := make(chan os.Signal, 1)
 	signal.Notify(stopWrites, syscall.SIGUSR1)
 	var loops sync.WaitGroup
-	loops.Go(func() { every250ms(nil, func() { read(readPool) }) })
+	interval := time.Second / time.Duration(*rate)
+	loops.Go(func() { repeat(interval, nil, func() { read(readPool) }) })
 	if *writes {
 		loops.Go(func() {
-			every250ms(stopWrites, func() { write(writePool) })
+			repeat(interval, stopWrites, func() { write(writePool) })
 			now := time.Now()
 			logLine(now, now, "writes", "-", "stopped", "")
 		})
 	}
 	for _, cc := range alone {
-		loops.Go(func() { every250ms(nil, func() { connectAlone(cc) }) })
+		loops.Go(func() { repeat(every, nil, func() { connectAlone(cc) }) })
 	}
 	loops.Wait()
 	return nil
@@ -307,14 +316,14 @@ func ensureTable(ctx context.Context, p gormPool) error {
 	}
 }
 
-// every250ms starts attempt every 0.25 s, each in its own goroutine, until
+// repeat starts attempt every interval, each in its own goroutine, until
 // stop gets a signal, and returns once every attempt it started has ended.
 // A nil stop never does. The attempts are not canceled: each ends within
 // attemptTimeout and logs what it got.
-func every250ms(stop <-chan os.Signal, attempt func()) {
+func repeat(interval time.Duration, stop <-chan os.Signal, attempt func()) {
 	var attempts sync.WaitGroup
 	defer attempts.Wait()
-	tick := time.NewTicker(every)
+	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
 		attempts.Go(attempt)
@@ -335,8 +344,21 @@ func read(p gormPool) {
 	})
 }
 
+// lastN is the n of the last write. Each write's n is the time it started
+// in µs, or one more than the last n when that is later, so that writes
+// started in the same µs still each get their own row.
+var lastN atomic.Int64
+
 func write(p gormPool) {
-	n := time.Now().UnixMicro()
+	now := time.Now().UnixMicro()
+	var n int64
+	for {
+		last := lastN.Load()
+		n = max(now, last+1)
+		if lastN.CompareAndSwap(last, n) {
+			break
+		}
+	}
 	var server string
 	attempt("write", func(ctx context.Context) (string, string, error) {
 		addr, err := p.row(ctx, insertRow, map[string]any{"n": n}, &server)

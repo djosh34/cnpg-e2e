@@ -42,7 +42,7 @@ func runScenario(ctx context.Context, name string, push bool) error {
 		return err
 	}
 	s := &scenario{
-		ctx: ctx, name: name, m: m, data: data, results: res, writes: true,
+		ctx: ctx, name: name, m: m, data: data, results: res, writes: true, rate: 4,
 		marks: map[string]time.Time{}, alerts: map[string]bool{}, switched: map[string]string{}, restarts: map[string]int{},
 	}
 	suite := godog.TestSuite{
