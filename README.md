@@ -64,10 +64,10 @@ docker login registry.example.com
 go run ./cmd/fill fetch -versions my-versions.yaml -o fill.tar
 ```
 
-`lab.cache` names where the cache is kept; leave it out to run without a cache. The k3s airgap images in `k3s.images` are the contents of the k3s tarball, not sources.
+`lab.cache` names where the cache is kept: the e2e pushes `<registry>/<repository>/cache-<container>:<commit>` for the containers `s3`, `acme`, `k3s-1`, `k3s-2` and `k3s-3`. A registry that does not make repositories on push, such as ECR without a [creation template](https://docs.aws.amazon.com/AmazonECR/latest/userguide/repository-creation-templates.html), needs those five first. Leave `lab.cache` out to run without a cache. The k3s airgap images in `k3s.images` are the contents of the k3s tarball, not sources.
 
 ## Nightly
 
-A nightly moves every image and chart to its newest tag of the same kind (`go run ./cmd/update -latest`), runs every scenario on that versions file, and releases it with `report.yaml`. `go run ./cmd/update` without `-latest` writes the current digests of the same tags.
+A nightly moves every image and chart to its newest tag of the same kind (`go run ./cmd/update -latest`), runs every scenario on that versions file, and releases it with `report.yaml`. `go run ./cmd/update` without `-latest` writes the current digests of the same tags. The nightly does not change `main`: when a pinned digest stops pulling from its registry, run `go run ./cmd/update` and commit the new pins by pull request.
 
 Licence: Apache License 2.0.
