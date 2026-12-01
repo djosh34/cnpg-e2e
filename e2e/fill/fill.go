@@ -109,7 +109,7 @@ func Fetch(ctx context.Context, data []byte, archive string) (err error) {
 
 // Push copies the archive's images into the registry at host, then puts
 // its files/ into Dir, anew. It unpacks the whole archive next to Dir
-// first, and leaves Dir as it was when the archive is cut short. The
+// first, and leaves Dir as it was when the archive misses any file. The
 // archive must not be in Dir.
 func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error) {
 	dir, err := filepath.Abs(Dir)
