@@ -37,7 +37,9 @@ Feature: A broken store
     barman-cloud gives no way to change. The cluster then has no primary for
     minutes. The old primary's node is down for over 5 minutes, so
     CNPGReplicaDown fires for it; each other instance can be down that long
-    too, and the alerts of a cluster without a primary may fire.
+    too, and the alerts of a cluster without a primary may fire. Each new
+    primary's commits wait minutes until a standby streams from it, so
+    CNPGWritesBlocked fires for it.
 
     Given a running cluster
     When the store is paused
@@ -45,6 +47,7 @@ Feature: A broken store
     Then the primary's WAL is waiting for the store
     When the primary's node is killed
     Then another instance is primary < 900 s
+    And CNPGWritesBlocked fires for the new primary < 120 s
     And writing is healthy < 900 s after the kill
     When 120 s pass after the kill
     And the node starts
@@ -56,6 +59,7 @@ Feature: A broken store
     Then the new primary's WAL is waiting for the store
     When a replica is promoted
     Then the new primary is primary < 900 s
+    And CNPGWritesBlocked fires for the new primary < 120 s
     And writing is healthy < 900 s after the promote
     When 60 s pass
     And the store starts
