@@ -570,8 +570,10 @@ func longestWriteGap(ctx context.Context, s *scenario) (time.Duration, error) {
 
 // longestGap is the longest time without an ok line of what, from the
 // client's first one to now, to when the client ended, or for writes to
-// when they stopped.
+// when they stopped. Now is before the log is read: at 1000 lines a second
+// reading it takes seconds, which would count as a gap.
 func (s *scenario) longestGap(ctx context.Context, what string) (time.Duration, error) {
+	to := time.Now()
 	log, err := s.clientLog(ctx)
 	if err != nil {
 		return 0, err
@@ -580,7 +582,6 @@ func (s *scenario) longestGap(ctx context.Context, what string) (time.Duration, 
 	if !ok {
 		return 0, fmt.Errorf("the client has no %s", what)
 	}
-	to := time.Now()
 	if !s.clientEnded.IsZero() {
 		to = s.clientEnded
 	}
