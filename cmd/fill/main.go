@@ -28,7 +28,11 @@ import (
 const usage = "usage: fill fetch [-versions <file>] [-o <archive>] | fill push [-plain-http] <archive> <registry host:port>"
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	err := run(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
 		log.Fatal("fill: ", err)
 	}
 }
@@ -38,7 +42,7 @@ func run(args []string) error {
 		return errors.New(usage)
 	}
 	ctx := context.Background()
-	flags := flag.NewFlagSet("fill "+args[0], flag.ExitOnError)
+	flags := flag.NewFlagSet("fill "+args[0], flag.ContinueOnError)
 	switch args[0] {
 	case "fetch":
 		file := flags.String("versions", versions.File, "the versions file")

@@ -107,13 +107,21 @@ func Fetch(ctx context.Context, data []byte, archive string) (err error) {
 	return writeTar(tmp, archive, versionsName, Dir, "images")
 }
 
-// Push puts the archive's files/ into Dir, anew, and copies its images
-// into the registry at host. It unpacks the whole archive next to Dir
-// first, so a broken archive leaves Dir as it was. The archive must not be
-// in Dir.
+// Push copies the archive's images into the registry at host, then puts
+// its files/ into Dir, anew. It unpacks the whole archive next to Dir
+// first. The images come last in the archive, so one cut short fails the
+// push and leaves Dir as it was. The archive must not be in Dir.
 func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error) {
-	if rel, err := filepath.Rel(Dir, archive); err == nil && filepath.IsLocal(rel) {
-		return fmt.Errorf("%s is in %s, which push replaces", archive, Dir)
+	dir, err := filepath.Abs(Dir)
+	if err != nil {
+		return err
+	}
+	abs, err := filepath.Abs(archive)
+	if err != nil {
+		return err
+	}
+	if rel, err := filepath.Rel(dir, abs); err != nil || filepath.IsLocal(rel) {
+		return errors.Join(err, fmt.Errorf("%s is in %s, which push replaces", archive, Dir))
 	}
 	data, err := Versions(archive)
 	if err != nil {
@@ -123,7 +131,7 @@ func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error)
 	if err != nil {
 		return fmt.Errorf("the versions file of %s: %w", archive, err)
 	}
-	staging, err := os.MkdirTemp(filepath.Dir(filepath.Clean(Dir)), ".fill-")
+	staging, err := os.MkdirTemp(filepath.Dir(dir), ".fill-")
 	if err != nil {
 		return err
 	}
@@ -131,23 +139,17 @@ func Push(ctx context.Context, archive, host string, plainHTTP bool) (err error)
 	if err := readTar(archive, staging); err != nil {
 		return err
 	}
-	// A tar cut between two files reads without an error.
-	for _, want := range []string{Dir + "/helm.tar", Dir + "/registry.tar", "images"} {
-		if _, err := os.Stat(filepath.Join(staging, want)); err != nil {
-			return fmt.Errorf("%s is not complete: %w", archive, err)
-		}
-	}
-	if err := os.RemoveAll(Dir); err != nil {
-		return err
-	}
-	if err := os.Rename(filepath.Join(staging, Dir), Dir); err != nil {
-		return err
-	}
 	var plain []string
 	if plainHTTP {
 		plain = append(plain, host)
 	}
-	return registry.Push(ctx, registry.Client(plain...), m.Pinned, filepath.Join(staging, "images"), host)
+	if err := registry.Push(ctx, registry.Client(plain...), m.Pinned, filepath.Join(staging, "images"), host); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(Dir); err != nil {
+		return err
+	}
+	return os.Rename(filepath.Join(staging, Dir), Dir)
 }
 
 // Versions is the versions file in the archive.
